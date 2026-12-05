@@ -1,4 +1,10 @@
-**/bin/
-**/obj/
+# .NET build and packaging output
+bin/
+obj/
 out/
+
+# Local IDE state
 .vs/
+.idea/
+*.suo
+*.user

@@ -1,31 +1,27 @@
 # RelaxPack 0.1
 
-RelaxPack builds a standalone Windows Setup.exe and an optional portable ZIP from one or more file directories. The CLI is the primary automation interface. The CLI and optional WPF Studio share the JSON project model and compiler. Start with [the plain-files project](examples/files/project.json) or an existing publish directory.
+[English](README.en.md)
 
-## Windows tools bundle
+RelaxPack 是独立的 Windows 打包工具，可将一个或多个已构建的文件目录打包成 `Setup.exe`，也可同时生成便携 ZIP。CLI 用于自动化，CLI 与可选的 WPF Studio 共用 JSON 项目格式和编译器。可以从[普通文件示例](examples/files/project.json)或现有应用发布目录开始。
 
-Extract the `relaxpack-tools-win-x64` or `relaxpack-tools-win-arm64` CI artifact for your Windows architecture and keep its folders together. Open `studio/RelaxPack.Studio.exe`, open `example/project.json`, and select **Build setup** on the Build tab. Studio detects the adjacent engine and defaults to `%LOCALAPPDATA%/RelaxPack/Builds`. Use **Browse** to choose a different output folder or enter a relative path from the project directory. Install the matching architecture of .NET 11 Runtime for the default CLI, or .NET 11 Desktop Runtime for Studio. The bundle includes the native Bootstrapper.
+## Windows 工具包
+
+按系统架构解压 CI 产物 `relaxpack-tools-win-x64` 或 `relaxpack-tools-win-arm64`，保留其中的目录结构。用 `studio/RelaxPack.Studio.exe` 打开 `example/project.json`，在构建选项卡选择 **Build setup**。Studio 会查找同一工具包中的引擎，默认输出到 `%LOCALAPPDATA%/RelaxPack/Builds`。可以浏览选择其他路径，也可以输入相对于项目目录的路径。
+
+默认工具包中的 CLI 需要同架构的 .NET 11 Runtime，Studio 需要 .NET 11 Desktop Runtime。工具包内附原生 Bootstrapper。使用 `publish-tools.ps1 -SelfContained`，或手动运行 Windows 工作流时选择 `publish_self_contained`，可生成后缀为 `-self-contained` 的自包含工具包。[Windows 工具工作流](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml)
 
 ```powershell
 .\cli\RelaxPack.Cli.exe compile example/project.json example-output
 .\studio\RelaxPack.Studio.exe example/project.json
 ```
 
-To assemble the x64 bundle from source, run `./publish-engine.ps1` and then `./publish-tools.ps1`. For ARM64, pass `-Runtime win-arm64` to both scripts. Pass `-SelfContained` to `publish-tools.ps1` or select `publish_self_contained` when manually running the Windows workflow to build an optional bundle with the runtime included. These bundles use the `-self-contained` suffix. Earlier self-contained bundles passed compilation, inspection, silent installation and uninstall on both architectures. [Verified bundles](https://github.com/nanaminato/RelaxDesk/actions/runs/47107583474#artifacts)
+Studio 的 **导入文件夹** 使用现成的构建产物，**导入运行时要求** 从所选 EXE 及其相邻运行时配置中读取受支持的 .NET 要求。Studio 会记住所选界面语言。选用系统语言时遵循 Windows 设置，`RELAXPACK_LANGUAGE` 可覆盖当前进程的启动语言。内置语言目录位于 `src/RelaxPack.Localization/Locales` 和 `src/RelaxPack.Studio/Locales`，构建时会嵌入相应产物。发布前可用 `./verify-locales.ps1` 检查消息键和占位符。
 
-In Studio, **Import folder** uses existing built files. **Import runtime requirements** reads supported .NET requirements from a selected EXE and its adjacent runtime configuration.
+<a name="publish-and-verify-a-tools-bundle"></a>
 
-Use the language selector to choose a Studio language or **System language**. Studio remembers the selection across restarts. The `RELAXPACK_LANGUAGE` environment variable overrides the startup selection for that process.
+## 发布并验证工具包
 
-The built-in language catalogs live in `src/RelaxPack.Localization/Locales` and `src/RelaxPack.Studio/Locales`. Each language has its own JSON file. The build embeds the catalogs, and Setup.exe carries its built-in languages without sidecar files. Run `./verify-locales.ps1` to check keys and format placeholders before publishing.
-
-The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml)
-
-On Windows Home x64, Studio from a standalone bundle in a path with spaces opened the bundled example, detected the adjacent engine, and produced Setup.exe, a portable ZIP and a checksum manifest. The bundled CLI produced identical SHA-256 values for all three artifacts. The Studio-built installer passed silent installation and uninstall.
-
-## Publish and verify a tools bundle
-
-Run these commands from the RelaxPack source directory in PowerShell 7. Build and publish require the pinned .NET SDK and Windows C++ build tools for Native AOT.
+在源码根目录使用 PowerShell 7 执行以下命令。构建和发布需要 .NET SDK 11.0.100，以及包含 C++ 桌面开发工作负载和 Windows SDK 的 Visual Studio Build Tools，以支持 Native AOT。
 
 ```powershell
 ./publish-engine.ps1 -Runtime win-x64 -Output out/engine
@@ -33,19 +29,17 @@ Run these commands from the RelaxPack source directory in PowerShell 7. Build an
 ./verify-tools.ps1 -Bundle out/tools-win-x64 -Architecture x64 -OutputDirectory out/tools-smoke
 ```
 
-For ARM64, use `win-arm64` for both publish commands and `arm64` for verification. For a self-contained tools bundle, pass `-SelfContained` to both `publish-tools.ps1` and `verify-tools.ps1`. Give bundle and smoke-test runs fresh output directories. The engine script resolves relative `-Output` paths from the RelaxPack source directory. The bundle script resolves explicit paths from the caller's directory.
+ARM64 发布的两个命令都使用 `win-arm64`，验证时使用 `arm64`。验证自包含工具包时，给 `publish-tools.ps1` 和 `verify-tools.ps1` 都传入 `-SelfContained`。每次发布和冒烟测试都使用新的输出目录。引擎脚本以源码目录解析相对 `-Output` 路径，工具包脚本以调用者的当前目录解析显式路径。
 
-| Stage or error | Where to look |
+| 失败阶段 | 排查位置 |
 | --- | --- |
-| Native AOT bootstrapper publish | `publish-engine.ps1` and the preceding `dotnet publish` output. For toolchain errors, check the pinned SDK, MSVC toolset and Windows SDK for the target architecture. |
-| Bootstrapper missing or PE machine mismatch | Check the file from the first command and match `-Engine` and `-Runtime` in the second. |
-| CLI or Studio publish | The stage heading names the project and destination. Read the first restore or build error for that project. |
-| Bundle assembly | Check `engine/RelaxPack.Bootstrapper.exe`, `example/` and `SKILL.md` in the bundle. The CLI discovers the engine relative to its folder. |
-| Tools smoke test | Run `verify-tools.ps1` with the same architecture and runtime bundling mode. Check the named failing assertion and the project or Setup under the smoke-test output directory. |
+| 发布 Native AOT Bootstrapper | 查看 `publish-engine.ps1` 的 `dotnet publish` 输出，检查 SDK、MSVC 工具集和目标架构的 Windows SDK。 |
+| 找不到 Bootstrapper 或 PE 架构不匹配 | 检查第一步的输出，确保第二步的 `-Engine` 和 `-Runtime` 匹配。 |
+| 发布 CLI 或 Studio | 根据阶段标题找到项目和输出目录，查看首条还原或构建错误。 |
+| 组装工具包 | 检查 `engine/RelaxPack.Bootstrapper.exe`、`example/` 和 `SKILL.md`。CLI 按相对位置发现引擎。 |
+| 工具包冒烟测试 | 以相同架构和运行时打包方式重跑 `verify-tools.ps1`，查看失败断言及输出目录内的项目或 Setup。 |
 
-## Build and run
-
-From this directory on Windows, use stable .NET SDK 11.0.100 and Visual Studio Build Tools with the C++ desktop workload and Windows SDK for Native AOT.
+## 构建和运行
 
 ```powershell
 dotnet build RelaxPack.slnx -c Release
@@ -60,124 +54,77 @@ dotnet src/RelaxPack.Tests/bin/Release/net11.0/RelaxPack.Tests.dll out/engine/Re
 dotnet run --project src/RelaxPack.Studio -c Release
 ```
 
-Run from a fresh output directory each time. The installer matches an installed application's receipt by ID and operates at the same directory. Keep the matching Setup.exe for repair. Apps should store mutable user data in a separate user-data directory. If unexpected or modified files appear inside the install root, the engine stops and preserves them.
+每次都使用新的输出目录。安装程序按产品 ID 和安装目录匹配收据。保留对应版本的 Setup 以便修复，把可修改的用户数据存到独立目录。发现安装目录内有意外文件或内容已被修改时，引擎会停止并保留这些文件。安装、升级和修复在暂存前按所选载荷的未压缩大小检查目标卷的可用空间。
 
-Before staging an install, upgrade, or repair, Setup compares the selected uncompressed payload size with free space on the destination volume. The check is a lower bound. File-system allocation, receipts, and concurrent writes can still affect available space.
+在 JSON 中设置 `compression`，或在 Studio 选择载荷压缩方式。默认 `optimal` 使用均衡的逐文件 Deflate，`fastest` 优先构建速度，`smallestSize` 优先减小文件，`none` 直接存储原始字节。
 
-Set `compression` in project JSON or use **Payload compression** in Studio. The default `optimal` uses balanced per-file Deflate. Choose `fastest` to favor build time, `smallestSize` for tighter per-file Deflate, or `none` to store files without compression.
+- `solidBrotli` 需要 Bootstrapper 0.1.9 或更高版本，使用包格式 2。基础载荷和每个组件分别使用一个 Brotli 流。Setup 验证载荷校验和，并只解压选中的组，在提交前验证每个文件的 SHA-256。
+- `solidBrotliDedup` 需要 Bootstrapper 0.1.10 或更高版本，使用包格式 3。同组中长度和 SHA-256 都相同的文件还要逐字节比对，确认后仅存储一份。Setup 将各路径恢复为独立文件并在暂存中验证。
+- 当前工具继续读取旧格式。安装收据沿用格式 1，便携 ZIP 仍以标准逐文件 Deflate 保存完整文件。
 
-For release builds, opt into `"compression": "solidBrotli"` with Bootstrapper 0.1.9 or later. Setup stores one streaming Brotli payload for the base installation and one per component. It verifies the bundled payload checksum as usual, then decompresses only the selected groups and checks each file's SHA-256 before committing the installation. Current tools and Setup can still read format 1 packages. Solid packages use format 2 and require current tools for inspection. Installed receipts keep format 1. The optional portable ZIP uses standard per-file Deflate at the default level when Setup uses solid Brotli.
-
-`"compression": "solidBrotliDedup"` requires Bootstrapper 0.1.10 or later and uses package format 3. Within each group the compiler stores the first file for each length and SHA-256 pair and confirms later matches byte for byte. Setup recreates every path as an independent file, verifies it in the staging area, and retains the same receipt and transaction behavior. Each component carries its own contents, so Setup opens only the base and selected component streams. The optional portable ZIP contains each full file in standard Deflate form. Format 1 and 2 packages remain readable.
-
-If the original Setup.exe is unavailable, a standard Windows user can uninstall a user-scoped copy with the standalone published engine. Supply the product ID and absolute installation path. The engine uses the receipt in that directory to determine ownership and to resume interrupted removal.
+原 Setup 丢失后，可以用独立 Bootstrapper 根据收据卸载。当前用户安装需要产品 ID 和绝对安装路径。计算机范围的卸载需要管理员权限，并通过产品 ID 解析固定的 Program Files 路径、检查受保护的容器。
 
 ```powershell
 .\RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id Example.PlainFiles --directory "$PWD/out/example-install" --silent
 ```
 
-For a machine-scoped installation, run the standalone engine from an administrator terminal. This command resolves the fixed Program Files path from the product ID and verifies the protected installation container before opening the receipt.
-
 ```powershell
 .\RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id Example.Service --silent
 ```
 
-Set `"registerInstalledApp": true` or enable **Register in Windows Installed Apps** in Studio. Setup applies the setting on install, upgrade and repair. The `--register-app` switch enables registration for a single Setup invocation. User scope writes HKCU and caches the engine in `%LOCALAPPDATA%/RelaxPack/Uninstallers`. Machine scope requires elevation, writes the product's HKLM uninstall entry and caches the executable beside the application in the protected Program Files product container. The machine interactive uninstall command requests UAC if needed. The quiet command requires an already elevated process.
+设置 `registerInstalledApp` 或使用 `--register-app` 将应用注册到 Windows 的“已安装的应用”。当前用户模式写入 HKCU，并将卸载程序缓存到 `%LOCALAPPDATA%/RelaxPack/Uninstallers`。计算机模式写入 HKLM，并使用受保护的 Program Files 产品容器。计算机范围的交互卸载可以请求 UAC，静默卸载需要已提升的进程。`installedAppIcon` 可指定必装 EXE 或 ICO 的目标路径，大小写须匹配。`icon` 单独控制 Setup 自身的图标。
 
-Set `installedAppIcon` to the case-matching destination of a required `.exe` or `.ico` file to set the Installed Apps icon. This setting requires `registerInstalledApp` and the icon is recorded and removed with the other owned registration values. The separate `icon` field sets the icon embedded in the Setup executable.
+未签名的包只缓存引擎，签名包缓存完整 Setup 以保留签名。引擎验证现有缓存的 SHA-256 后可复用它。卸载会清理由产品拥有的注册值，缓存可供复用。已安装大小以所选载荷计算，向上取整到 KiB。
 
-Uninstall can remove the application after the original Setup.exe is gone. Unsigned packages cache just the engine. Signed packages cache the complete setup to preserve its signature. An install or repair that finds the same cached image verifies its SHA-256 and reuses it without writing a duplicate temporary copy. The Installed Apps size estimate counts the selected payload, rounded up to KiB. The engine removes the owned registration values during uninstall. Cached executables are retained for reuse and currently have no automatic cleanup.
+Studio 支持表单和 JSON 编辑、文件计划预览以及使用已发布的 Bootstrapper 构建。若输出目录已存在，Studio 为本次构建创建子目录。**打开输出** 指向当前项目和输出路径下最近一次成功构建。将项目 JSON 保存在源目录内时，Studio 会添加排除项。另存为会按新位置重新计算源和安装图标的相对路径。
 
-Studio edits product metadata and sources, switches between forms and JSON, can import published files and static .NET runtime requirements, previews the file plan, and builds with a published bootstrapper.
+使用 **预览已构建的安装程序** 查看介绍、许可、路径编辑器和组件提示。`Setup.exe --preview --language ja-JP` 可指定预览语言。`--silent --preview` 验证嵌入清单后退出。Studio 也可用当前编辑内容构建临时的未签名预览，预览退出后清理临时文件。
 
-When the Studio output directory already exists, Build creates a new child directory for the build. Earlier artifacts remain available and Open output opens the latest successful build for the selected project and output path.
+更多内容见 [Agent 打包技能](skills/relaxpack/SKILL.md)和[产物打包设计](docs/zh-CN/ARTIFACT-PACKAGING.md)。
 
-When you save a project JSON inside a source directory, Studio adds an exclusion for that file to the affected mappings. Save As also rebases the sources and installer icon relative to the new project path.
+## CLI 契约
 
-On Windows x64, Studio was launched from the Release build and used to open a fixture, edit its product name, and cancel the unsaved-changes prompt when starting a new project. Cancelling Save As also retained the edit and project path. Save then wrote the update to the current JSON, which passed CLI validation. Two successive Build clicks left two byte-identical installers in distinct directories, both verified with `inspect --package`. A completed graphical preview used an unsaved product name, showed the file and shortcut counts, and removed its temporary package on exit. The saved JSON and installation target were unchanged.
+运行 `relaxpack --help` 查看命令，运行 `relaxpack plan --help` 查看具体用法。
 
-Studio's Recent menu lists up to ten recently opened or saved project paths. The list is stored locally per Windows user.
-
-On Windows Home, Save As wrote the fixture to a different directory and switched Studio to the new project. CLI validation accepted the saved JSON and the CLI plan resolved the rebased relative source path to the original payload file.
-
-After building, use **Preview built setup** to open the generated installer's introduction, license, path editor, and component prompts as configured. The preview exits before staging and does not modify the installation. To preview a different language, run `Setup.exe --preview --language ja-JP`. With `--silent --preview`, setup validates its embedded manifest and exits without opening windows or performing any installation.
-
-See the [Agent packaging skill](skills/relaxpack/SKILL.md) for a minimal CLI workflow and the [artifact packaging design](docs/ARTIFACT-PACKAGING.md) for the migration plan.
-
-## CLI contract
-
-Run `relaxpack --help` to list commands or `relaxpack plan --help` for a command's accepted forms.
-
-| Command | Arguments |
+| 命令 | 参数 |
 | --- | --- |
 | `init` | `PROJECT DIRECTORY [ID NAME VERSION PUBLISHER] [--entry EXE]` |
-| `inspect` | `--package SETUP_EXE`, or `--runtime-requirements APP_EXE` |
+| `inspect` | `--package SETUP_EXE` 或 `--runtime-requirements APP_EXE`，另支持下文列出的部署和驱动检查。 |
 | `validate` | `PROJECT` |
-| `plan` | `PROJECT` or `--deployment PROJECT [--components ID,ID]` |
+| `plan` | `PROJECT` 或 `--deployment PROJECT [--components ID,ID]` |
 | `compile` | `PROJECT [ENGINE_EXE] NEW_OUTPUT_DIRECTORY` |
-| `capabilities`, `schema`, `version` | No arguments |
+| `capabilities`、`schema`、`version` | 无参数 |
 
-Successful operations write JSON to stdout except help. Errors use stderr and return 2 for usage, 3 for invalid data, or 4 for I/O, catalog or engine discovery failures. CLI language selection uses the current UI culture, then `RELAXPACK_LANGUAGE` if set, then an explicit `--language TAG` if supplied. Global language options go before the command. Pass `--language-file PATH` to override individual messages from a JSON object such as `{"ready":"Ready to package."}`. Missing entries use the selected built-in language. An invalid catalog returns `INVALID_LANGUAGE_FILE`. JSON field names, codes and exit statuses are invariant, and underlying validation and operating system diagnostics retain their original language. Build or publish the application upstream, then pass its output directory to RelaxPack.
+除帮助外，成功结果写入 stdout，格式为 JSON。错误写入 stderr。用法错误返回 2，数据无效返回 3，I/O、语言目录或引擎发现失败返回 4。语言选择的优先级从低到高为当前界面语言、`RELAXPACK_LANGUAGE`、`--language TAG`。全局语言选项放在命令前。`--language-file PATH` 接受覆盖消息键的 JSON 对象，缺少的键使用内置译文。无效文件返回 `INVALID_LANGUAGE_FILE`。JSON 字段名、诊断代码和退出状态保持一致，底层系统诊断保留原文。
 
-`inspect --package` reads a Setup.exe without executing it. It verifies the embedded archive and each file digest and reports the manifest, executable SHA-256, PE certificate table presence, and `engineArchitecture` from the executable header. The architecture describes Setup.exe. Check the manifest's runtime requirements separately for the installed application. Use SignTool to verify publisher trust.
+`init` 从现成发布目录生成配置。仅提供项目路径和源目录时，目录名用作产品名，也会在合法时用作产品 ID，否则使用 `Example.Product`。分发前核对 ID、默认版本 `1.0` 和默认发布者 `Unspecified`。项目 JSON 在源目录内时会被排除，输出目录应位于所有源目录之外。
 
-For a downloaded installer, add `--sha256 HEX` with the expected digest from the publisher's checksum manifest. The CLI verifies the executable digest before opening the payload. A mismatch returns exit code 4 and the locale-independent code `PACKAGE_SHA256_MISMATCH` on stderr.
+`inspect --package` 在不运行 Setup 的情况下验证归档与每个文件的摘要，报告清单、可执行文件的 SHA-256、PE 证书表是否存在以及 `engineArchitecture`。后者指安装程序的架构，应用的架构和运行时要求见清单。可另用 SignTool 验证发布者信任。检查下载的安装程序时，传入 `--sha256 HEX` 预先核对发布者给出的摘要，失败时 stderr 返回 `PACKAGE_SHA256_MISMATCH`，退出码为 4。
 
-With only a project path and source directory, `init` uses the directory name as the product name and, when valid, the product ID. Otherwise it starts with `Example.Product`. Review the ID, version `1.0`, and publisher `Unspecified` before distributing a package. Supply all four metadata arguments to set them up front. If the new project JSON is inside the source directory, `init` adds an exclusion for that file. Choose an output directory outside the source.
+`compile` 成功后返回有序的 `artifacts`，并在 `artifactDetails` 中给出各文件的绝对 `path`、`bytes` 和小写 `sha256`，覆盖 Setup、可选 ZIP 和 `SHA256SUMS.txt`。JSON 解析或反序列化错误以 `INVALID_PROJECT` 报告，`diagnostic.path` 是属性路径，`line` 和 `byteColumn` 是从 1 开始的 UTF-8 位置，未知时为 `null`。语义错误在可定位时给出路径，行和列为 `null`。
 
-Successful `compile` output includes `artifacts`, the ordered list of output paths, and `artifactDetails`, which gives each artifact's absolute `path`, size in `bytes`, and lowercase `sha256`. This includes `SHA256SUMS.txt` itself as well as the installer and any portable ZIP.
+`inspect --runtime-requirements APP_EXE` 读取 Windows apphost 及相邻或内嵌的运行时配置，返回受支持的框架要求数组，无法推断时返回 `null`。`inspect --deployment EXE` 还报告部署类型、架构、单文件标记和诊断。运行 `init --entry EXE` 时，未确认的元数据会出现在 `warnings` 中。Studio 的 **扫描包中的应用程序** 会应用源过滤规则，将推断出的要求分配给应用所在组件。为 .NET Framework 构建的程序报告 `net-framework` 和 `targetFramework`，并以 `LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED` 提示旧版运行时不在 Setup 的现代 .NET 检查范围内。
 
-For JSON parse and deserialization errors, the CLI sends `INVALID_PROJECT` to stderr with a `diagnostic` object. Its `path` is the JSON property path, and `line` and `byteColumn` are one-based UTF-8 positions. A coordinate may be `null` if the parser could not determine it. Use these fields to locate errors independently of the message text.
+### 驱动检查
 
-Semantic validation reports `diagnostic.path` for schema version, metadata, source mappings, deployment settings, components, localized content and runtime requirements where a field can be identified. Conflicting file mappings identify the source entry that introduced the overlap. Semantic errors leave `line` and `byteColumn` as `null`.
+| 用法 | 结果 |
+| --- | --- |
+| `inspect --driver-inf PATH` | 用 SetupAPI 检查 INF 的签名并读取 `DriverVer`。失败返回 `DRIVER_INF_INVALID`，退出码 4。 |
+| `inspect --driver-package INF x64\|arm64 MEMBER [MEMBER ...]` | 以 INF 为基准校验显式列出的成员，至少包含一个目标架构的 SYS。失败返回 `DRIVER_PACKAGE_INVALID`，退出码 4。 |
+| `inspect --driver-store INF x64\|arm64 MEMBER [MEMBER ...]` | 在匹配架构的原生 Windows 上检查签名并查询 Driver Store。失败返回 `DRIVER_STORE_INSPECTION_FAILED`，退出码 4。 |
+| `inspect --driver-root-package INF x64\|arm64 HARDWARE_ID MEMBER [MEMBER ...]` | 检查 ROOT 包，并确认硬件 ID 是生效的 INF 模型节中的主硬件 ID。 |
+| `inspect --driver-device INSTANCE_ID`、`inspect --driver-hardware HARDWARE_ID` | 查询实例绑定，或列出硬件 ID 的全部精确匹配，包括当前未出现的实例。读取失败返回 `DRIVER_DEVICE_INSPECTION_FAILED`，退出码 4。 |
+| `inspect --driver-installation PRODUCT_ID` | 查看计算机安装收据、备份、选中设备、日志阶段、待重启状态和当前绑定。读取现有受保护的安装需要提升权限。 |
 
-`inspect --runtime-requirements` reads the Windows apphost architecture and adjacent or bundled runtime configuration without executing the app or invoking MSBuild. It emits a JSON array of supported framework requirements or `null` when it cannot infer external requirements. Use `inspect --deployment EXE` for the deployment type, executable architecture, single-file flag, runtime requirements and diagnostic code. Studio inspects top-level executables when importing a published directory.
+专用 VM 可用 `--driver-validation-only`、`--driver-store-deployment` 和 `--driver-device-deployment` 编译验证、驱动存储或设备部署包。所需最低 Bootstrapper 版本依次为 0.1.3、0.1.7 和 0.1.8。设备操作返回 3010 时，重启 Windows 后再次执行同一操作确认绑定。[驱动与运行时部署设计](docs/zh-CN/DRIVER-AND-RUNTIME-DEPLOYMENT.md)
 
-When `init --entry EXE` succeeds with unconfirmed runtime metadata, its JSON output includes a `warnings` array with the diagnostic code and the entry path. In Studio, **Scan package applications** on the Runtime page scans the executable files mapped by the current project, applies source filters, and assigns inferred requirements to the same components as their applications. It adds newly detected requirements to the existing declarations. Review the results after replacing or removing an application.
+### 部署计划
 
-For a managed executable declaring a .NET Framework target, inspection reports `net-framework` and its declared `targetFramework`. The `LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED` diagnostic indicates that the package can carry the application while Setup's runtime prerequisite check covers modern .NET frameworks. The Windows verification suite packages and runs the legacy framework example.
+`plan PROJECT` 列出所有文件映射。`plan --deployment PROJECT` 报告全新安装的选中文件、未压缩 `payloadBytes`、目标路径模板、前置要求、操作权限和失败行为。计划只读取输入。`registryTargets` 列出注册表配置单元、键、值名及 Windows 类型，`installedApp` 单独报告卸载注册。`operations` 可包含提升权限、许可确认、应用启动和外部操作授权。修改安装的操作使用独占事务锁，并包含中断恢复。驱动项目会在 `driverCompileOption` 中给出显式编译选项。
 
-On Windows, `inspect --driver-inf PATH` reads an INF's `DriverVer` and asks SetupAPI to verify its signature against the associated catalog. The result reports the local INF and catalog paths, version, signer and inspector architecture. Verification failures return `DRIVER_INF_INVALID` with exit code 4. This read-only preflight covers the INF signature. Driver package member verification and deployment are separate stages described in the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md).
+## 为安装包签名
 
-Run `inspect --driver-package INF x64|arm64 MEMBER [MEMBER ...]` to verify explicitly listed package members against that catalog using native SHA-256 driver trust verification. Supply paths relative to the INF and include at least one SYS. Each listed SYS must match the requested architecture. Failure returns `DRIVER_PACKAGE_INVALID` with exit code 4. This check reports the verified members. Deployment requires separate validation that the input list covers all files referenced by the INF.
-
-Run `inspect --driver-store INF x64|arm64 MEMBER [MEMBER ...]` on a matching native Windows installation to perform the same checks and look up the package in Driver Store. The JSON result contains the package identity and a published INF name or null. Inspection failures return `DRIVER_STORE_INSPECTION_FAILED` with exit code 4.
-
-Use `inspect --driver-root-package INF x64|arm64 HARDWARE_ID MEMBER [MEMBER ...]` to verify a ROOT package on native Windows of the target architecture. It also asks SetupAPI for the effective INF model section and checks that the requested ID is a primary hardware ID in that section. Setup repeats the check in protected staging and before creating the ROOT device.
-
-On Windows, `inspect --driver-device INSTANCE_ID` returns the current driver binding and hardware IDs for one device, or JSON null if the instance is absent. Use `inspect --driver-hardware HARDWARE_ID` to list exact hardware ID matches, including retained non-present instances. The command preserves multiple matches. Read failures return `DRIVER_DEVICE_INSPECTION_FAILED` with exit code 4.
-
-`inspect --driver-installation PRODUCT_ID` reports a machine installation's receipt state, backup presence, selected device instances, journal phase, pending restart and current bindings. It also looks up the verified package in Driver Store without creating files or installing drivers. Use an elevated terminal for an existing protected installation. An absent product returns `not-installed`. If the package files cannot be verified for a Store lookup, that driver's `storeDiagnostic` records the failure while the device and journal observations remain available.
-
-Use `compile PROJECT [ENGINE] OUTPUT --driver-validation-only` to prepare a distinct driver validation executable for a dedicated VM. It requires a matching Bootstrapper 0.1.3 or later, machine scope, and an unused product installation path. See the [driver deployment design](docs/DRIVER-AND-RUNTIME-DEPLOYMENT.md) for the validation result and current deployment gate.
-
-For a dedicated VM, `--driver-store-deployment` opts into store-mode publication with Bootstrapper 0.1.7 or later. See the design for the restricted driver directory, retry behavior, and shared ownership rules.
-
-On a dedicated VM, `--driver-device-deployment` opts into PnP or ROOT device operations with Bootstrapper 0.1.8 or later. If Setup returns 3010, restart Windows and run the same operation again to verify the pending binding. Normal product builds keep the driver deployment gate.
-
-`plan --deployment` reports the files selected for a fresh install, their combined uncompressed length in `payloadBytes`, the destination template, prerequisites, and operation access and failure behavior. The size describes the selected source files at planning time. It reads project files without running setup or changing installation state. The existing `plan PROJECT` continues to list every file mapping in the package.
-
-For a driver project, `driverCompileOption` reports the explicit deployment option for the complete package. The selected driver entries describe Store staging and the device effects of their modes. Operations show signature verification before file replacement, publication after file commit, and driver removal before deleting maintenance files. The preview uses the supplied component selection and does not read an installed product's receipt.
-
-Studio's Drivers page provides the supported architecture and deployment mode choices and opens the same deployment plan. Save the project and use the displayed compile option in the CLI when preparing a driver package for a dedicated Windows VM.
-
-`registryTargets` lists the hive, key, value name, and Windows type for declared registry values and user environment variables. An empty value name means the default value. Studio's deployment preview displays these targets, and the CLI continues to include the original `registry` and `environmentVariables` declarations. Windows Installed Apps registration is reported separately in `installedApp`.
-
-When applicable, `operations` includes `authorize-machine-installation`, `accept-license`, and `offer-launch`. These entries describe which phases require an administrator token or license consent, and when a non-elevated graphical installer can offer to open the installed application.
-
-Every operation that changes an installation takes an exclusive transaction lock. The plan also lists recovery of interrupted transactions. For declared external actions, `authorize-external-actions` identifies the operations that request consent or need `--allow-actions` in silent mode. Repair does not run external actions. Inspect `externalActions` for the failure behavior of each declared program.
-
-The `installedApp` field in a deployment plan reports the registry hive, uninstall key, and optional icon destination when the project enables Installed Apps registration. It is `null` when registration is disabled in the project.
-
-A shortcut can reference a declared component through its `component` field. A desktop shortcut can therefore be optional even when its executable is required. The deployment plan and Setup both honor component selection. Silent callers can select components with `--components`, and Setup records the selection for repair and subsequent upgrades.
-
-Set `launchAfterInstall` to the destination of a required `.exe` to offer an **Open application** button after a successful graphical user install or upgrade. Setup offers this choice only from a non-elevated session and verifies the installed executable before launching. The graphical preview shows the button and explains that the application stays closed. Silent deployment, repair, and uninstall also leave the application closed.
-
-Launch acceptance covers a verified executable and a modified executable in a standard-user session, and verifies refusal on the elevated Windows runner. The hosted run also exercised Windows Service Control Manager using the elevated token. [Windows acceptance](https://github.com/nanaminato/RelaxDesk/actions/runs/47003498499)
-
-## Sign a package
-
-Compile with an unsigned bootstrapper and optionally pass signing options on the command line. Studio exposes the same options on its Build tab. Use the Windows SDK SignTool and a code-signing certificate with an accessible private key in the current user's Personal store. The thumbprint identifies the certificate. SignTool uses SHA-256 for the file digest and optional RFC 3161 timestamp digest.
+使用未签名的 Bootstrapper 编译，并提供 Windows SDK SignTool、当前用户“个人”存储中具有可访问私钥的代码签名证书和可选的 RFC 3161 时间戳服务。CLI 与 Studio 均支持这些选项。省略 `--timestamp` 可离线签名。RelaxPack 在签名后生成校验和，SignTool 失败时会丢弃暂存输出。
 
 ```powershell
 dotnet $cli compile project.json out/engine/RelaxPack.Bootstrapper.exe out/signed `
@@ -185,15 +132,11 @@ dotnet $cli compile project.json out/engine/RelaxPack.Bootstrapper.exe out/signe
 & $signTool verify /pa /v out/signed/Example.PlainFiles-1.0-Setup.exe
 ```
 
-Omit `--timestamp` for offline signing. Verify the release signature with the Windows Authenticode policy before distribution. RelaxPack publishes checksums after signing and discards staged outputs if SignTool fails. Signing credentials and tool paths are build inputs supplied explicitly by the developer.
+Setup 支持 `--silent`、`--gui`、`--directory PATH`、`--repair`、`--uninstall`、`--log NEW_FILE`、`--language TAG` 和 `--language-file FILE`。无参数且没有重定向输入时，Setup 使用原生 Windows 对话框。自动化使用 `--silent`，带参数的图形安装使用 `--gui`。退出码 0 表示成功，2 表示用法错误，4 表示失败，5 表示取消。
 
-`Setup.exe` accepts `--silent`, `--gui`, `--directory PATH`, `--repair`, `--uninstall`, `--log NEW_FILE`, `--language TAG` and `--language-file FILE`. Opening Setup.exe without arguments and without redirected input shows native Windows confirmation and result dialogs. Use `--gui` with explicit options or `--silent` for automation. English, Simplified Chinese, Traditional Chinese and Japanese are available for top-level prompts and Studio forms. Detailed engine errors and Studio diagnostics currently use English. An external catalog is a JSON object mapping keys such as `confirmGui`, `complete` and `failed` to strings. Exit codes are 0 for success, 2 for usage, 4 for errors and 5 for cancellation.
+Setup 必须能打开指定的新日志文件才开始部署。日志中的 `RESULT SUCCESS`、`RESULT FAILED` 或 `RESULT CANCELLED` 及退出码与界面语言无关。故障记录包含异常类型、HRESULT 和诊断。早退或进程中断可能缺少结果行，自动化应同时读取进程退出码。若日志在运行期间无法继续写入，Setup 会在 stderr 提示一次并继续事务。
 
-When a log is open, Setup records a language-independent `RESULT SUCCESS`, `RESULT FAILED`, or `RESULT CANCELLED` line with its exit code. Failures record the exception type and HRESULT, the display message, and the original diagnostic when it differs. The log is opened after the initial argument, package and confirmation checks. Early exits and interrupted processes can leave no result line, so automation should also read the process exit code.
-
-Setup requires the requested new log file to open before deployment begins. If the log becomes unwritable during the operation, Setup warns once on standard error and continues the transaction. The log can be incomplete, and the process exit code still reports the deployment outcome.
-
-To ship a custom installer language, use Studio's **Installer messages** tab or set `installerCatalogs` in project JSON. Enter one row per language and message key in Studio. For example, this entry adds a French completion message to Setup.exe.
+Studio 的 **安装程序消息** 对应 `installerCatalogs`，可按语言和消息键嵌入自定义文案。以下配置添加法语完成消息。
 
 ```json
 "installerCatalogs": [
@@ -201,112 +144,43 @@ To ship a custom installer language, use Studio's **Installer messages** tab or 
 ]
 ```
 
-Setup looks up embedded messages by exact language tag, progressively shorter parent tags and the matching built-in language tag. Built-in strings in the resolved language fill missing entries. In user scope an explicit external catalog takes precedence over embedded messages. Project branding, component descriptions and licenses additionally fall back to `en-US` when needed.
+Setup 按完整语言标签、上级标签和匹配的内置语言查找消息，缺失内容用内置文案填充。当前用户范围内，显式外部语言文件优先。品牌、组件说明和许可证还可回退到 `en-US`。图形安装器初始语言随 Windows，可用 `--language TAG` 预选。内置界面包括英语、简体中文、繁体中文和日语。
 
-The graphical installer offers a language selector with the built-in choices and tags supplied by the project. The initial selection follows Windows. Pass `--language TAG` to choose in advance. Silent mode skips the dialog.
+确认页显示发布者、安装范围、目标目录和版本。同版本交互安装可选择修复或重装，显式选择组件时除外。取消会在提交前丢弃暂存文件。升级或修复在开始提交前保留原安装。交互确认默认聚焦 **取消**。许可通过 `licenses` 数组配置，每项包含 `language` 和 `text`，并应提供 `en-US` 回退。静默部署可通过 `--silent --accept-license` 确认已接受许可。
 
-Studio builds a temporary unsigned preview from the current editor contents using the selected bootstrapper and removes the preview artifacts when Setup exits. Preview uses its own temporary directory and requires no release output directory. The graphical preview reports the selected components and the number of files and shortcuts that Setup would install. Both graphical and silent preview validate component IDs supplied with `--components`.
+## 项目格式
 
-The Windows x64 plain-files fixture was also exercised with `--preview --gui --language zh-CN`. The confirmation heading and button displayed `预览` and `继续`, then the summary showed one file and zero shortcuts. The process exited without creating the selected installation directory.
+[JSON Schema](relaxpack.schema.json) 描述格式版本 1。运行 `relaxpack schema` 可查看 CLI 内嵌的副本。源路径相对于项目文件，目标路径相对于安装根目录，统一使用正斜杠。省略目标表示安装根目录。空的或省略的包含列表匹配所有文件，排除规则优先。`*` 匹配同一路径段，`?` 匹配一个字符，`**` 可跨目录，匹配不区分大小写。编译会报告目标冲突和重解析点，并省略空目录。共享目标目录的映射应使用一致的大小写，避免便携 ZIP 解压出两个不同目录。
 
-The confirmation page shows the publisher, installation scope, destination, and requested version. For an existing installation, Setup reads its receipt to distinguish an upgrade from a same-version installation. For the same version, interactive Setup offers Repair or Reinstall unless an explicit component selection was supplied. The installation transaction still verifies ownership before making changes.
+| 字段 | 用法 |
+| --- | --- |
+| `shortcuts` | 每项包含不带 `.lnk` 的 `name`、`desktop` 或 `startMenu` 位置，以及指向包内可执行文件的相对 `target`。可通过 `component` 绑定到可选组件。 |
+| `registry` | 设置 `Software/` 下的 `key`、`name` 和字符串 `value`。空名称表示默认值，支持 `{installDir}`。默认为 HKCU 中的 `REG_SZ`。`dword: true`、`qword: true` 分别启用十进制字符串表示的无符号 32 位和 64 位整数。`REG_QWORD` 需要 Bootstrapper 0.1.1，`expandString: true` 生成的 `REG_EXPAND_SZ` 需要 0.1.2。 |
+| `environmentVariables` | 配置当前 Windows 用户的完整字符串值，可使用 `{installDir}`。Setup 记录到收据，并尝试广播环境更新。已有进程保留继承的环境。 |
+| `actions` | 声明 `preInstall`、`postInstall`、`preUninstall`、`postUninstall`。运行必装的包内 EXE，参数按数组原样传递，默认超时 60 秒。静默部署需要 `--allow-actions`，修复和自动恢复跳过这些操作。 |
+| `installDirectory` | 默认是 `{localAppData}/Programs/{productId}`。模板以 `{localAppData}/` 开头，`{productId}` 占据完整路径段。使用 `--directory` 可覆盖当前用户安装的路径。 |
+| `scope: "machine"` | 固定安装到 `{programFiles}/RelaxPack.{productId}/App`。交互安装通过 UAC 请求提升，静默安装需要已提升的进程。可登记 Windows 服务。当前用户快捷方式、注册表、环境变量和外部操作只用于用户范围。提升后的调用不支持外部语言文件或自定义日志路径。 |
+| `services` | 配置带产品 ID 前缀的 `name`、`displayName` 和基础载荷内的 EXE 路径。使用 LocalService 账户，默认手动启动。`automaticStart: true` 表示开机自动启动。配置完成后服务保持停止，升级或卸载前应先停止正在运行的服务。 |
+| `components` | 指定 `id`、`name` 和可选 `default`，在源映射中使用 `component` 分配文件。无组件的映射属于必装载荷，便携 ZIP 会载入所有组件。 |
+| `componentTranslations` | 通过 `component`、`language`、`name` 和 `description` 本地化组件。优先选定语言，再按安装消息所用语言和 `en-US` 回退。 |
+| `branding`、`icon` | 用 `language`、`title`、`description` 本地化 Setup 品牌文案，提供 `en-US` 回退。`icon` 是项目相对 ICO 路径，使用 Native AOT Bootstrapper，在附加包和签名前写入 EXE。 |
+| `launchAfterInstall` | 指向必装 EXE。普通用户在图形安装或升级成功后，可以从完成页启动已验证的应用。 |
 
-In graphical mode, setup advances the progress bar as it verifies files in staging. Cancel discards the staged files before the final commit. During repair or upgrade, the previous installation stays in place until commit begins.
+Setup 校验收据所记录的快捷方式、注册表值和环境变量后才进行修改或删除。外部操作沿用 Setup 的 Windows 令牌。安装前操作从暂存目录运行，卸载前操作从安装目录运行，失败会阻止提交。安装后操作从已提交的目录运行，卸载后操作从移除目录运行，失败在提交后报告。
 
-Confirmation dialogs initially focus **Cancel**. On Windows Home x64, the plain-files installer was opened in graphical mode with a fresh destination. Pressing Enter at the confirmation returned exit code 5 and left the destination absent.
+使用 `--silent --components manual,examples` 明确选择组件，空列表只安装基础文件。全新安装默认按包配置选择，升级和修复保留收据中仍有效的选择。图形模式未传入组件列表时，会逐个询问可选组件。
 
-The user-scoped WPF example completed a Simplified Chinese graphical installation on Windows Home x64. **Open application** on the completion page opened the WPF window from the isolated installation directory. The installed executable matched the receipt hash, Setup returned 0, and silent uninstall removed the target directory. This run did not request elevation or register an Installed Apps entry.
+### .NET 运行时
 
-To require acceptance of a license, add translations in Studio's Licenses tab or use a `licenses` array with `language` and `text` entries in the project JSON. Include an `en-US` fallback. Setup uses the selected language or the fallback and displays the text before installing or repairing. For a deployment whose terms have already been accepted, supply `--silent --accept-license`. Uninstall never requires license acceptance.
+`init --entry EXE` 和 Studio 可从受支持的相邻或内嵌元数据推断要求。发布产物已自包含时使用自带运行时。旧版策略、预览版、自定义框架和无法识别的部署元数据需要手动核对。框架依赖应用用 `runtimeRequirements` 声明要求，例如 x64 WPF 应用可同时要求 `Microsoft.NETCore.App` 和 `Microsoft.WindowsDesktop.App`，并设置 `minimumVersion` 和 `architecture`。
 
-## Project format
+普通用户安装优先检查 `DOTNET_ROOT_<ARCH>`、64 位 Windows 上供 x86 使用的 `DOTNET_ROOT(x86)`，以及 `DOTNET_ROOT`。存在但不兼容的覆盖目录会导致检查失败。之后会检查 HKLM 32 位注册表视图中对应架构的 InstallLocation，缺少注册时检查 Windows 标准目录。计算机范围及提升后的 Setup 跳过环境变量覆盖。Setup 在安装和修复前检查所选稳定运行时的必要文件，卸载可以在运行时被移除后进行。
 
-Add `shortcuts` in JSON or use Studio's Shortcuts tab. Each entry has a `name` without the `.lnk` extension, a `location` of `desktop` or `startMenu`, and a `target` relative to the installed app. Targets must be packaged executables. Shortcuts for unselected optional components are omitted. Setup records the bytes it places in the current user's shortcut folders and refuses to replace unowned or modified links.
+Studio 的 **运行时** 页面支持 `Disable`（写入 `exactVersion: true`）、`LatestPatch`（仅补丁范围）及 `Minor`、`LatestMinor`、`Major`、`LatestMajor`（写入相应的 `rollForward`）。导入保留 runtimeconfig 中的策略和按框架覆盖，未指定时使用 .NET 的 `Minor` 默认值。[.NET 运行时版本选择](https://learn.microsoft.com/en-us/dotnet/core/versions/selection)
 
-Add `registry` in JSON or use Studio's Registry tab. Entries have a `key` under `Software/`, a `name`, and a string `value`. An empty name sets the default value. By default Setup writes `REG_SZ` under `HKEY_CURRENT_USER` and expands `{installDir}` in the value. Choose `REG_DWORD` in Studio or set `dword: true` in JSON for values between `0` and `4294967295`. Choose `REG_QWORD` or set `qword: true` for values between `0` and `18446744073709551615`. Supply the number as a decimal string and choose only one numeric type. Setup checks both type and value against the receipt, and leaves parent keys and unrelated values in place on uninstall.
+## Windows 验收
 
-`REG_QWORD` requires RelaxPack Bootstrapper 0.1.1 or later. CLI and Studio builds check the Windows executable's version metadata without running it. If the selected engine is older, publish a current engine with `publish-engine.ps1` and select it for the build.
-
-Choose `REG_EXPAND_SZ` in Studio or set `expandString: true` in JSON to preserve references such as `%LOCALAPPDATA%` for Windows to expand when the value is read. This setting requires Bootstrapper 0.1.2 or later and applies to per-user registry entries under `Software/`.
-
-Add `environmentVariables` or use Studio's Environment tab to declare named string values for the current Windows user. Values can include `{installDir}`. Setup tracks these values in its receipt and sends a best-effort Windows environment-change notification after reconciling them. Existing processes keep their inherited environment. This field operates on complete values and does not merge PATH segments. See [Windows user environment behavior](https://learn.microsoft.com/en-us/dotnet/api/System.Environment.SetEnvironmentVariable).
-
-Use Studio's Actions tab or `actions` to declare `preInstall`, `postInstall`, `preUninstall`, or `postUninstall`. The executable must be a required packaged `.exe`. Arguments are passed as a literal array with no shell parsing. The default timeout is 60 seconds. Setup asks before running actions, and silent deployments require `--allow-actions`. Actions run with the setup process's Windows token. Repair and automatic recovery skip actions.
-
-Pre-install actions run from staging and pre-uninstall actions run from the installed directory. Failure stops the file commit. Post-install actions run from the committed app directory and post-uninstall actions run from the removal directory before file cleanup. A post-action failure is reported after commit. Authors are responsible for external side effects and for keeping managed package files unchanged.
-
-Set `installDirectory` in JSON or use the Default installation directory field in Studio. Templates start with `{localAppData}/` and may use `{productId}` as a whole path segment. The default is `{localAppData}/Programs/{productId}`. Use forward slashes and keep the template stable across upgrades. An explicit `--directory` overrides the template for install, repair, or uninstall.
-
-Select `scope: "machine"` or **All users (administrator)** for deployment under `{programFiles}/RelaxPack.{productId}/App`. The graphical installer requests approval through Windows UAC. Silent setup must start from an already elevated process. Machine scope uses a fixed path, validates ownership and ACLs, and supports optional Windows service registration. Per-user shortcuts, registry settings, environment changes, and external actions are unavailable in machine scope. Machine packages can use built-in and embedded installer catalogs. The elevated invocation accepts neither an external language file nor a custom log path.
-
-Use `services` or Studio's Services tab for executables that implement the Windows service contract. Entries contain `name` (prefixed with the product ID and a dot), `displayName`, and a packaged base `.exe` path. Services run under the built-in LocalService account. Manual start is the default. Set `automaticStart` to `true` or check **Start with Windows** to start the service at system boot. Setup leaves services stopped after configuring them. Stop a running service before upgrading or uninstalling. Setup reconciles service registrations after file commit and refuses to change an existing name whose managed settings do not match its receipt.
-
-Windows hosted acceptance verified a real SCM upgrade from manual to automatic startup, confirmed the service stayed stopped after upgrade, and removed it through the registered cached uninstaller. On Windows Home, Studio opened the automatic-start example and saved it with manual startup selected. The CLI accepted the saved project and its deployment plan reflected the edit. Boot-time startup was not exercised. [SCM acceptance](https://github.com/nanaminato/RelaxDesk/actions/runs/47011305293)
-
-The [Windows service project](examples/windows-service/project.json) packages a self-contained Native AOT service. Publish its files, then open the same JSON in Studio or compile it with the CLI. Use the architecture of your engine for the service publish.
-
-```powershell
-dotnet publish examples/windows-service/Example.Service.csproj -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None -o out/service-example-publish
-dotnet $cli validate examples/windows-service/project.json
-dotnet $cli compile examples/windows-service/project.json out/engine/RelaxPack.Bootstrapper.exe out/service-example-setup
-```
-
-The lifecycle harness builds two Setup.exe versions with a unique test product ID. On a disposable Windows test machine, add `-RunElevated` from an administrator PowerShell session to exercise SCM registration, start/stop, running-service rejection, upgrade and uninstall. The harness emits `service-result.json` with the paths and outcome.
-
-```powershell
-.\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
-```
-
-Add `-CheckUnelevated` from a regular PowerShell session to verify rejection of silent machine installation and both silent uninstall entry points. The JSON report records the three diagnostics after checking that the fixture leaves no service, Program Files container, or Installed Apps entry.
-
-### Interactive machine-scope acceptance
-
-Use a disposable Windows desktop with UAC enabled. Run the service harness above without `-RunElevated` from a regular PowerShell 7 window. The two Setup paths, unique product ID, and SCM service name are in `service-result.json`. Use the build that matches the Windows architecture.
-
-1. Open the version 1.0 Setup from that window with `Start-Process -FilePath $report.packages[0].Setup -ArgumentList '--gui' -Wait -PassThru`, where `$report` is the parsed JSON report. Decline the Windows UAC prompt. Verify exit code 5 and confirm that the generated service name, its Installed Apps entry, and `Program Files/RelaxPack.<productId>/App` are absent.
-2. Open the same package again, approve UAC and confirm installation. Verify the completion dialog and exit code 0. Check `Get-CimInstance Win32_Service -Filter "Name = '$($report.serviceName)'"` for a stopped LocalService worker with manual startup. In Windows Settings, open Installed Apps (Apps & features on Windows 10) and check the fixture's name, version, publisher, and size.
-3. Open the version 2.0 Setup in the same way and approve elevation. Verify the displayed version and the service's automatic startup mode. The worker should remain stopped immediately after the upgrade.
-4. Uninstall from the Settings entry, approve UAC, and confirm removal. Refresh Settings and verify that the entry, SCM service, and `App` directory are gone. The protected sibling uninstaller cache may remain.
-
-Record the Windows edition, build, architecture, account type, both Setup hashes, and the observed result of each step. The elevated SCM harness covers the silent lifecycle separately.
-
-The graphical installer lets the user edit the destination as a full Windows path before confirming an install or upgrade. **Browse parent…** opens the Windows folder picker and appends the application folder name to the selected parent. The resulting path stays editable and goes through the same validation as a typed path. Supplying `--directory` skips the editor. When repairing or uninstalling a copy installed at a custom path, pass that same path with `--directory`.
-
-Define optional installation components in `components` with `id`, `name`, and an optional `default` flag. Set `component` on each source assigned to one component. Sources without a component supply the required base files. All component files are included in the portable ZIP. Use Studio's Components tab for definitions and Files for source assignments.
-
-Use `Setup.exe --silent --components manual,examples` to select an explicit list when installing or upgrading. Use an empty list for just the base files. When omitted, a fresh installation uses the package defaults. Upgrades and repair preserve the recorded selection for components still present in the package.
-
-When the graphical installer runs without `--components`, it prompts once per optional component. Yes includes it, No skips it, and Cancel stops the setup before staging. On upgrade, the recorded selection determines each prompt's default.
-
-Use Studio's Translations tab or `componentTranslations` to set each component's name and description by language. Each entry uses `component` (the ID), `language`, `name`, and `description`. Setup tries the selected language, the installer catalog's language, then `en-US`. If none exists, the prompt displays the component's configured name.
-
-Use Studio's Branding tab or the `branding` JSON array to localize the setup title and description. Each entry uses `language`, `title` and `description`. Include the `en-US` fallback. Omit the array to use the product name as the window title. Product identity and installed filenames are configured separately.
-
-Set `icon` to a project-relative `.ico` path to embed the icon in the generated Setup.exe and show it in native installation dialog title bars. Studio's Branding tab edits the same setting. .NET imports pick up an existing `ApplicationIcon`. Use the published Native AOT bootstrapper for custom icons. Icon resources are written before the payload is appended and before signing.
-
-
-`init --entry EXE` and Studio infer requirements from supported adjacent or bundled runtime metadata. Generated mappings exclude the project JSON when its path is inside the publication directory. Review the inferred requirements before building. Self-contained outputs use their bundled runtime. Legacy runtime policy settings, prerelease or custom frameworks, and outputs with unrecognized deployment metadata require manual review.
-
-Framework-dependent apps can declare `runtimeRequirements` in JSON or in Studio. For example, an x64 WPF app can declare both `Microsoft.NETCore.App` and `Microsoft.WindowsDesktop.App` with `minimumVersion` set to `11.0.0` and `architecture` set to `x64`. Setup checks for runtimes before install or repair. A non-elevated user install first checks the existing absolute directory selected by `DOTNET_ROOT_<ARCH>`, `DOTNET_ROOT(x86)` for x86 on 64-bit Windows, or `DOTNET_ROOT`, in that order. An existing but incompatible override fails the prerequisite check. After eligible environment overrides, Setup checks the architecture-specific HKLM InstallLocation in the 32-bit registry view, then the standard Windows directory if registration is absent. Machine scope and elevated Setup skip environment overrides. Setup checks the preferred stable shared framework according to the declared roll-forward policy and verifies its essential runtime files. An older complete runtime does not satisfy the check if the policy selects an incomplete version. Manually declared requirements without a policy accept the requested major/minor branch at the specified patch level or higher. Uninstall remains available after the runtime is removed. [Microsoft's .NET root and apphost reference](https://learn.microsoft.com/dotnet/core/tools/dotnet-environment-variables#dotnet_root-dotnet_rootx86-dotnet_root_x86-dotnet_root_x64)
-
-The Windows acceptance workflow publishes the matching-architecture `relaxpack-no-dotnet-vm-kit` artifact. Copy its contents to a clean Windows 10/11 VM, then run `powershell.exe -NoProfile -File .\Test-NoDotNetRuntime.ps1 -DedicatedVm` from the copied directory using Windows PowerShell 5.1. The script checks the absence of modern .NET, verifies the installer hashes, observes the missing-runtime refusal, and installs, runs and uninstalls the self-contained app. Keep the generated `vm-evidence-*/results.json` file.
-
-
-In Studio, add a row on the **Runtimes** page and select the framework, architecture, and roll-forward policy. **Disable** writes `exactVersion: true`. **LatestPatch** uses the default patch-only requirement. **Minor**, **LatestMinor**, **Major**, and **LatestMajor** write the corresponding `rollForward` value. Import preserves the runtimeconfig policy, including per-framework overrides, and uses .NET's `Minor` default when unspecified. Setup checks whether an eligible runtime is present. The .NET host selects the runtime when the app starts. [Microsoft runtime roll-forward reference](https://learn.microsoft.com/en-us/dotnet/core/versions/selection)
-
-[JSON Schema](relaxpack.schema.json) describes version 1. Run `relaxpack schema` to print the copy embedded in the CLI. Sources use paths relative to the project file and may point to sibling directories. Destinations use forward slashes and are relative to the installation root. A missing destination writes to the root. Empty or omitted include lists match all files. Excludes take precedence. `*` matches within one segment, `?` matches one character, and `**` crosses directories. Matching is case-insensitive. The compiler reports destination collisions and reparse points. Empty directories are omitted. Product IDs should stay stable across versions.
-
-Use the same spelling and casing when multiple sources map into a shared destination directory. For example, `Tools` and `tools` refer to the same directory on a typical Windows installation but can produce separate directories when extracting a portable ZIP.
-
-## Independent repository
-
-Copy this whole directory, including the local build configuration and examples. Omit generated `bin`, `obj`, and `out` directories. The local Directory.Build files isolate the solution from parent build policies. The solution has no dependency on any application being packaged.
-
-The [Windows workflow](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml) tests a tracked source export on native Windows x64 and ARM64 runners. It runs installer and service acceptance and publishes matching tools bundles. RelaxDesk maintains its own role recipes and installer verification in [its packaging directory](https://github.com/nanaminato/RelaxDesk/tree/main/packaging/relaxpack).
-
-From a standard-user PowerShell 7 session on Windows x64, run `./verify.ps1` from the repository root. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. With `-Authenticode`, the suite uses Windows SDK SignTool and a temporary current-user signing certificate to test signed Setup inspection and silent deployment. Elevated SCM checks are documented with the Windows service example.
-
-For a focused local rerun, select one check group and use a fresh output directory.
+在源码根目录从普通用户的 PowerShell 7 会话运行 `./verify.ps1`。它构建解决方案，发布新的 x64 Native AOT 引擎，并执行 Windows 验收。重复运行时指定新的 `-OutputDirectory`。`-Authenticode` 使用 Windows SDK SignTool 和临时的当前用户证书验证签名包检查和静默部署。
 
 ```powershell
 ./verify.ps1 -Suite Installer -OutputDirectory out/retry-installer
@@ -314,10 +188,28 @@ For a focused local rerun, select one check group and use a fresh output directo
 ./verify.ps1 -Suite DotNet -OutputDirectory out/retry-dotnet
 ```
 
-`Installer` runs the executable installer tests. `Cli` checks the command contract, driver inspection and the plain-files example. `DotNet` covers the .NET examples, produces the no-.NET VM kit and tests deployment and recovery scenarios. `-Authenticode` adds signing checks to `Installer`, `Cli` and the full run. See [the acceptance script map](AGENTS.md#find-and-rerun-an-acceptance-check) to locate a failing check.
+`Installer` 运行安装、修复、卸载和恢复测试。`Cli` 检查命令契约、驱动检查和普通文件示例。`DotNet` 验证 .NET 示例、前置要求和生命周期，并生成无 .NET 的 VM 测试包。[验收脚本索引](AGENTS.md#find-and-rerun-an-acceptance-check)
 
-See [architecture and status](docs/ARCHITECTURE.md) for the supported operation contract and release gates.
+CI 提供对应架构的 `relaxpack-no-dotnet-vm-kit`。将内容复制到干净的 Windows 10/11 VM，从该目录使用 Windows PowerShell 5.1 运行 `powershell.exe -NoProfile -File .\Test-NoDotNetRuntime.ps1 -DedicatedVm`。脚本验证现代 .NET 缺失、安装程序摘要、框架依赖包拒绝安装，以及自包含应用的安装、运行和卸载。保留 `vm-evidence-*/results.json`。
 
-The acceptance script also deploys the console and WPF examples, and builds `examples/native-library` as an x64 Native AOT DLL. It packages that DLL under `native/`, checks its installed SHA-256, and runs the console example with `--native-smoke` to load and invoke the exported function from the installation directory.
+### Windows 服务验收
 
-The export from `3f14415a8cf49dcfe5099fe8c65ff8f22dd5e889` passed `verify.ps1 -Authenticode` on Windows x64 from a fresh directory outside any Git worktree. The run built Studio and the CLI, published the Native AOT engine, and exercised package reproducibility, deployment and recovery, Authenticode with a temporary certificate, and CLI output contracts.
+[服务示例](examples/windows-service/project.json)打包自包含的 Native AOT 服务。先发布与 Bootstrapper 同架构的服务，再用 CLI 或 Studio 构建。
+
+```powershell
+dotnet publish examples/windows-service/Example.Service.csproj -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None -o out/service-example-publish
+dotnet $cli validate examples/windows-service/project.json
+dotnet $cli compile examples/windows-service/project.json out/engine/RelaxPack.Bootstrapper.exe out/service-example-setup
+```
+
+测试脚本为唯一测试产品 ID 构建两个版本，并生成 `service-result.json`。专用测试机上可在管理员 PowerShell 添加 `-RunElevated` 检查 SCM 注册、启动、停止、运行中服务拒绝替换、升级和卸载。普通用户会话可用 `-CheckUnelevated` 检查未提升的静默安装和两个静默卸载入口均被拒绝。
+
+```powershell
+.\examples\windows-service\Test-ServicePackage.ps1 -Cli $cli -Engine out/engine/RelaxPack.Bootstrapper.exe -OutputDirectory out/service-acceptance
+```
+
+交互验收在启用 UAC 的一次性 Windows 桌面进行。用 `--gui` 从普通用户会话依次测试取消 UAC（退出码 5）、批准安装 1.0（退出码 0，LocalService 服务为手动启动且已停止）、批准升级 2.0（自动启动且升级后仍停止），最后从 Windows 设置卸载。核对已安装应用信息、SCM 注册和 Program Files 中的 `App` 目录，并记录 Windows 版本、架构、账户类型、两份 Setup 的哈希和每步结果。
+
+## 独立仓库
+
+复制源码时保留本地构建配置和示例，省略生成的 `bin`、`obj` 和 `out`。本地 Directory.Build 文件隔离上级目录中的构建策略。应用的构建和打包配方放在各自的仓库。Windows 工作流使用 Git 跟踪文件的导出，在原生 x64 和 ARM64 运行器上验证安装及服务，并发布对应工具包。[架构与状态](docs/zh-CN/ARCHITECTURE.md) · [RelaxDesk 打包目录](https://github.com/nanaminato/RelaxDesk/tree/main/packaging/relaxpack)

@@ -1,5 +1,7 @@
 # Windows driver deployment and mixed application packages
 
+[简体中文](zh-CN/DRIVER-AND-RUNTIME-DEPLOYMENT.md)
+
 RelaxPack consumes published files. Product-specific driver identities, migration rules and application build choices live in the consuming repository. The native installer remains independent of the application runtime.
 
 ## Delivery stages

@@ -1,5 +1,7 @@
 # Architecture and status
 
+[简体中文](zh-CN/ARCHITECTURE.md)
+
 Studio and CLI depend on Compiler, Core, and optional DotNet integration. Windows implements the engine's file transaction. Bootstrapper handles arguments, integrity checks, localized prompts, and progress output. Core provides the same path rules and generated JSON serializers for the compiler and engine.
 
 Studio uses a WPF sidebar to navigate the shared project model and build controls. Setup uses themed Windows common controls with a larger heading and action row across its localized dialogs. Its native manifest requests the caller's privileges, and the existing machine installation flow requests elevation when required. Silent deployment uses the same Bootstrapper without opening these dialogs.
