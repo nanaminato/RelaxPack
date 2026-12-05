@@ -8,3 +8,6 @@ out/
 .idea/
 *.suo
 *.user
+
+# Local installer previews and test artifacts
+/artifacts/

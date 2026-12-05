@@ -11,6 +11,11 @@ internal static unsafe partial class TextDialog
     private const ushort SkipId = 3;
     private const ushort DocumentId = 100;
     private const ushort CaptionId = 101;
+    private const ushort ProductIconId = 102;
+    private const ushort ProductNameId = 103;
+    private const ushort LanguageBodyId = 104;
+    private const ushort LanguageBrandId = 105;
+    private const ushort LanguageLabelId = 106;
     private const int ChoiceResultBase = 1000;
 
     public static bool ShowLicense(string title, string text, string heading, string accept, string decline) =>
@@ -49,12 +54,14 @@ internal static unsafe partial class TextDialog
             ? new string(edited, 0, Array.IndexOf(edited, '\0')) : null;
     }
 
-    public static int ChooseLanguage(string title, string heading, string accept, string decline, string[] options, int selected)
+    public static int ChooseLanguage(string title, string heading, string body, string brand, string accept, string decline,
+        string[] options, int selected)
     {
         var choices = GCHandle.Alloc(options);
         try
         {
-            nint result = Show(title, "", heading, accept, decline, null, GCHandle.ToIntPtr(choices), selected);
+            nint result = Show(title, "", heading, accept, decline, null, GCHandle.ToIntPtr(choices), selected,
+                language: true, languageBody: body, languageBrand: brand);
             return result >= ChoiceResultBase ? (int)result - ChoiceResultBase : -1;
         }
         finally { choices.Free(); }
@@ -62,11 +69,11 @@ internal static unsafe partial class TextDialog
 
     private static nint Show(string title, string text, string heading, string? accept, string decline, char[]? edited,
         nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false, bool focusDecline = false,
-        bool fitText = true)
+        bool fitText = true, bool language = false, string languageBody = "", string languageBrand = "")
     {
         bool shortText = fitText && text.Length <= 320 && text.Count(character => character == '\n') <= 7;
         byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
-            skip, includeByDefault, focusDecline, shortText);
+            skip, includeByDefault, focusDecline, shortText, language, languageBody, languageBrand);
         fixed (char* content = text)
         fixed (char* destination = edited)
         fixed (byte* layout = template)
@@ -81,7 +88,9 @@ internal static unsafe partial class TextDialog
             try
             {
                 var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
-                    choices, selected, smallIcon, largeIcon, 0);
+                    choices, selected, smallIcon, largeIcon, 0, 0, 0, 0,
+                    focusDecline || accept is null ? DeclineId : !includeByDefault && skip is not null && edited is null ? SkipId : AcceptId,
+                    language);
                 nint result = DialogBoxIndirectParam(module, layout, 0, &HandleMessage, (nint)(&documentData));
                 if (result == -1)
                     throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
@@ -100,17 +109,20 @@ internal static unsafe partial class TextDialog
     }
 
     private record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
-        int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont);
+        int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont, nint ProductFont, nint BodyFont, nint SmallFont,
+        ushort DefaultAction, bool Language);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
-        string? skip, bool includeByDefault, bool focusDecline, bool shortText)
+        string? skip, bool includeByDefault, bool focusDecline, bool shortText, bool language, string languageBody,
+        string languageBrand)
     {
         const uint dialogStyle = 0x80C80000; // WS_POPUP | WS_CAPTION | WS_SYSMENU
         const uint centerWithFont = 0x0840; // DS_CENTER | DS_SETFONT
         const uint control = 0x50000000; // WS_CHILD | WS_VISIBLE
         const uint tabStop = 0x00010000;
-        const uint multilineReadOnlyEdit = 0x00200844; // WS_VSCROLL | ES_READONLY | ES_AUTOVSCROLL | ES_MULTILINE
-        const uint autoHorizontalScroll = 0x80; // ES_AUTOHSCROLL
+        const uint multilineReadOnlyEdit = 0x00000044; // ES_MULTILINE | ES_READONLY
+        const uint multilineReadOnlyScroll = 0x00200844; // WS_VSCROLL | ES_READONLY | ES_AUTOVSCROLL | ES_MULTILINE
+        const uint pathEdit = 0x00000080; // ES_AUTOHSCROLL
         const uint clientEdge = 0x00000200;
         const ushort staticClass = 0x0082;
         const ushort editClass = 0x0081;
@@ -122,36 +134,75 @@ internal static unsafe partial class TextDialog
         using var writer = new BinaryWriter(buffer);
         writer.Write(dialogStyle | centerWithFont);
         writer.Write(0u);
-        writer.Write((ushort)(3 + (accept is null ? 0 : 1) + (skip is null ? 0 : 1)));
+
+        if (language)
+        {
+            const short languageWidth = 260, languageHeight = 196, languageInset = 18;
+            writer.Write((ushort)8);
+            Bounds(0, 0, languageWidth, languageHeight);
+            writer.Write((ushort)0); // No menu, use the standard dialog class.
+            writer.Write((ushort)0);
+            WriteText(title);
+            writer.Write((ushort)9);
+            WriteText("Segoe UI");
+
+            Item(control | 0x3, 0, 18, 12, 34, 34, ProductIconId, staticClass, ""); // SS_ICON
+            Item(control | 0x80 | 0x4000, 0, 60, 12, 182, 22, ProductNameId, staticClass, title);
+            Item(control | 0x80 | 0x4000, 0, 60, 34, 182, 15, LanguageBrandId, staticClass, languageBrand);
+            Item(control | 0x80, 0, languageInset, 70, 224, 26, CaptionId, staticClass, heading);
+            Item(control | 0x80, 0, languageInset, 96, 224, 18, LanguageBodyId, staticClass, languageBody);
+            Item(control | tabStop | dropDownList, 0, languageInset, 122, 224, 104, DocumentId, comboBoxClass, "");
+            ActionButton(control | tabStop, 94, 158, 76, AcceptId, accept ?? "");
+            ActionButton(control | tabStop, 178, 158, 64, DeclineId, decline);
+            return buffer.ToArray();
+        }
+
+        int actionCount = 1 + (accept is null ? 0 : 1) + (skip is null ? 0 : 1);
+        writer.Write((ushort)(4 + actionCount));
         bool singleInput = editable || choose;
-        short height = singleInput ? (short)96 : shortText ? (short)150 : (short)238;
-        Bounds(0, 0, 348, height);
+        const short width = 248, inset = 18, contentTop = 72;
+        const short contentWidth = width - 2 * inset, actionHeight = 22;
+        short contentHeight = editable ? (short)24 : choose ? (short)18 : shortText ? (short)92 : (short)136;
+        short height = (short)Math.Max(190, contentTop + contentHeight + 26 + actionHeight + 16);
+        Bounds(0, 0, width, height);
         writer.Write((ushort)0); // No menu, use the standard dialog class.
         writer.Write((ushort)0);
         WriteText(title);
         writer.Write((ushort)9);
         WriteText("Segoe UI");
 
-        short buttonY = (short)(height - 30);
+        short buttonY = (short)(height - 16 - actionHeight);
+        const short declineWidth = 58, acceptWidth = 76, skipWidth = 62, gap = 8;
+        short declineX = (short)(width - inset - declineWidth);
+        short primaryX = skip is not null ? (short)(inset + skipWidth + gap) : (short)(declineX - gap - acceptWidth);
+        short skipX = inset;
         uint declineStyle = control | tabStop | (!singleInput && skip is null ? 1u : 0);
-        // Windows initially focuses the first enabled tab stop in template order.
+        // Keep cancellation focused for confirmation pages.
         if (focusDecline)
-            Item(declineStyle, 0, 242, buttonY, 90, 19, DeclineId, buttonClass, decline);
-        Item(control | 0x80, 0, 16, 13, 316, 23, CaptionId, staticClass, heading); // SS_NOPREFIX
+            ActionButton(declineStyle, declineX, buttonY, declineWidth, DeclineId, decline);
+        Item(control | 0x3, 0, inset, 14, 22, 22, ProductIconId, staticClass, ""); // SS_ICON
+        Item(control | 0x80 | 0x4000, 0, 48, 18, (short)(width - inset - 48), 22,
+            ProductNameId, staticClass, title);
+        Item(control | 0x80, 0, inset, 46, contentWidth, 26, CaptionId, staticClass, heading);
         if (choose)
-            Item(control | tabStop | dropDownList, 0, 16, 39, 316, 100, DocumentId, comboBoxClass, "");
+            Item(control | tabStop | dropDownList, 0, inset, contentTop, contentWidth, 104, DocumentId, comboBoxClass, "");
         else
-            Item(control | tabStop | (editable ? autoHorizontalScroll : multilineReadOnlyEdit),
-                editable || !shortText ? clientEdge : 0, 16, 39, 316,
-                editable ? (short)17 : (short)(buttonY - 48), DocumentId, editClass, "");
+            Item(control | tabStop | (editable ? pathEdit : shortText ? multilineReadOnlyEdit : multilineReadOnlyScroll),
+                clientEdge, inset, contentTop, contentWidth, contentHeight, DocumentId, editClass, "");
+        if (editable && skip is not null)
+            ActionButton(control | tabStop, skipX, buttonY, skipWidth, SkipId, skip);
         if (accept is not null)
-            Item(control | tabStop | (singleInput || includeByDefault ? 1u : 0), 0, skip is null ? (short)144 : (short)46,
-                buttonY, 90, 19, AcceptId, buttonClass, accept);
-        if (skip is not null)
-            Item(control | tabStop | (editable || includeByDefault ? 0u : 1), 0, 144, buttonY, 90, 19, SkipId, buttonClass, skip);
+            ActionButton(control | tabStop | (singleInput || includeByDefault ? 1u : 0),
+                primaryX, buttonY, acceptWidth, AcceptId, accept);
+        if (!editable && skip is not null)
+            ActionButton(control | tabStop | (includeByDefault ? 0u : 1),
+                skipX, buttonY, skipWidth, SkipId, skip);
         if (!focusDecline)
-            Item(declineStyle, 0, 242, buttonY, 90, 19, DeclineId, buttonClass, decline);
+            ActionButton(declineStyle, declineX, buttonY, declineWidth, DeclineId, decline);
         return buffer.ToArray();
+
+        void ActionButton(uint style, short x, short y, short buttonWidth, ushort id, string text) =>
+            Item((style & ~0xFu) | 0xBu, 0, x, y, buttonWidth, actionHeight, id, buttonClass, text); // BS_OWNERDRAW
 
         void Bounds(short x, short y, short width, short height)
         {
@@ -199,23 +250,121 @@ internal static unsafe partial class TextDialog
         const uint getChoice = 0x0147;
         const uint setChoice = 0x014E;
         const uint setIcon = 0x0080;
+        const uint setStaticImage = 0x0172;
+        const uint eraseBackground = 0x0014;
+        const uint paint = 0x000F;
+        const uint drawItem = 0x002B;
         int dialogUser = 2 * sizeof(nint); // DWLP_USER
+        if (message == drawItem && TryDrawAction(window, lParam))
+            return 1;
+        if (message == eraseBackground)
+        {
+            var eraseData = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (eraseData is not null && eraseData->Language)
+            {
+                PaintLanguageChrome(window, wParam);
+                return 1;
+            }
+        }
+        if (message == paint)
+        {
+            var paintData = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (paintData is not null && paintData->Language)
+            {
+                BeginPaint(window, out PaintState state);
+                try { PaintLanguageChrome(window, state.Context); }
+                finally { EndPaint(window, in state); }
+                return 0;
+            }
+        }
+        const uint colorDialog = 0x0136, colorStatic = 0x0138, colorEdit = 0x0133, colorListBox = 0x0134;
+        if (message is colorDialog or colorStatic or colorEdit or colorListBox)
+        {
+            var colorData = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (colorData is null)
+            {
+                SetBkColor(wParam, GetSysColor(5));
+                SetTextColor(wParam, GetSysColor(8));
+                return GetSysColorBrush(5);
+            }
+            if (colorData->Language)
+            {
+                int controlId = message is colorDialog or colorStatic ? (int)GetDlgCtrlID(lParam) : -1;
+                if (message == colorStatic)
+                {
+                    SetBkMode(wParam, 1);
+                    if (controlId is ProductNameId or LanguageBrandId)
+                    {
+                        SetTextColor(wParam, InstallerTheme.Surface);
+                        return GetStockObject(5);
+                    }
+                    if (controlId == CaptionId)
+                    {
+                        SetTextColor(wParam, InstallerTheme.Ink);
+                        return GetStockObject(5);
+                    }
+                    if (controlId == LanguageBodyId)
+                    {
+                        SetTextColor(wParam, InstallerTheme.Secondary);
+                        return GetStockObject(5);
+                    }
+                }
+                SetBkMode(wParam, 2);
+                SetBkColor(wParam, InstallerTheme.Surface);
+                SetTextColor(wParam, InstallerTheme.Ink);
+                return GetStockObject(0);
+            }
+            SetBkColor(wParam, GetSysColor(5));
+            SetTextColor(wParam, GetSysColor(8));
+            return GetSysColorBrush(5);
+        }
         if (message == initDialog)
         {
             var data = *(DocumentData*)lParam;
             SetWindowLongPtr(window, dialogUser, lParam);
+            const uint setDefaultId = 0x0401;
+            SendMessage(window, setDefaultId, data.DefaultAction, 0);
             uint dpi = GetDpiForWindow(window);
-            int headingHeight = -(int)((15 * Math.Max(dpi, 96u) + 36) / 72);
-            nint headingFont = CreateFont(headingHeight, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 0, 0, "Segoe UI");
+            string fontFace = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
+            {
+                "zh" => "Microsoft YaHei UI",
+                "ja" => "Yu Gothic UI",
+                _ => "Segoe UI"
+            };
+            nint headingFont = CreateUiFont(data.Language ? 18 : 16, 600, dpi, fontFace);
             if (headingFont != 0)
             {
                 ((DocumentData*)lParam)->HeadingFont = headingFont;
                 SendDlgItemMessage(window, CaptionId, setFont, headingFont, 1);
             }
+            nint productFont = CreateUiFont(data.Language ? 16 : 11, 600, dpi, fontFace);
+            if (productFont != 0)
+            {
+                ((DocumentData*)lParam)->ProductFont = productFont;
+                SendDlgItemMessage(window, ProductNameId, setFont, productFont, 1);
+            }
+            nint bodyFont = CreateUiFont(10, 400, dpi, fontFace);
+            if (bodyFont != 0)
+            {
+                ((DocumentData*)lParam)->BodyFont = bodyFont;
+                SendDlgItemMessage(window, DocumentId, setFont, bodyFont, 1);
+                if (data.Language)
+                    SendDlgItemMessage(window, LanguageBodyId, setFont, bodyFont, 1);
+            }
+            nint smallFont = CreateUiFont(8, 400, dpi, fontFace);
+            if (smallFont != 0)
+            {
+                ((DocumentData*)lParam)->SmallFont = smallFont;
+                if (data.Language)
+                    SendDlgItemMessage(window, LanguageBrandId, setFont, smallFont, 1);
+            }
             if (data.SmallIcon != 0)
                 SendMessage(window, setIcon, 0, data.SmallIcon);
             if (data.LargeIcon != 0)
+            {
                 SendMessage(window, setIcon, 1, data.LargeIcon);
+                SendDlgItemMessage(window, ProductIconId, setStaticImage, 1, data.LargeIcon);
+            }
             if (data.Choices != 0)
             {
                 var options = (string[])GCHandle.FromIntPtr(data.Choices).Target!;
@@ -232,6 +381,8 @@ internal static unsafe partial class TextDialog
             }
             if (data.Capacity != 0)
                 SendDlgItemMessage(window, DocumentId, setTextLimit, data.Capacity - 1, 0);
+            nint textMargin = (nint)Math.Max(4, (int)dpi * 6 / 96);
+            SendDlgItemMessage(window, DocumentId, 0x00D3, 3, textMargin | (textMargin << 16)); // EM_SETMARGINS
             if (SendDlgItemMessage(window, DocumentId, setText, 0, data.Contents) == 0
                 || SendDlgItemMessage(window, DocumentId, getTextLength, 0, 0) != data.Length)
                 EndDialog(window, -2);
@@ -240,8 +391,10 @@ internal static unsafe partial class TextDialog
         if (message == ncDestroy)
         {
             var data = (DocumentData*)GetWindowLongPtr(window, dialogUser);
-            if (data is not null && data->HeadingFont != 0)
-                DeleteObject(data->HeadingFont);
+            if (data is not null)
+                foreach (nint font in new[] { data->HeadingFont, data->ProductFont, data->BodyFont, data->SmallFont })
+                    if (font != 0)
+                        DeleteObject(font);
             return 0;
         }
         if (message == close)
@@ -297,6 +450,18 @@ internal static unsafe partial class TextDialog
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);
 
+    [LibraryImport("user32.dll")]
+    private static partial uint GetSysColor(int index);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetSysColorBrush(int index);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial uint SetBkColor(nint context, uint color);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial uint SetTextColor(nint context, uint color);
+
     [LibraryImport("gdi32.dll", EntryPoint = "CreateFontW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint CreateFont(int height, int width, int escapement, int orientation, int weight,
         uint italic, uint underline, uint strikeOut, uint charset, uint outputPrecision, uint clipPrecision,
@@ -307,6 +472,26 @@ internal static unsafe partial class TextDialog
 
     [LibraryImport("user32.dll")]
     private static partial int DestroyIcon(nint icon);
+
+    private static nint CreateUiFont(int points, int weight, uint dpi, string face) =>
+        CreateFont(-(int)((points * Math.Max(dpi, 96u) + 36) / 72), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 0, 0, face);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PaintState
+    {
+        public nint Context;
+        public int Erase;
+        public Rect PaintRectangle;
+        public int Restore;
+        public int Incremental;
+        public uint Reserved;
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial nint BeginPaint(nint window, out PaintState state);
+
+    [LibraryImport("user32.dll")]
+    private static partial int EndPaint(nint window, in PaintState state);
 
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
     private static partial nint SendMessage(nint window, uint message, nint wParam, nint lParam);

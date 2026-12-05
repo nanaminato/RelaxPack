@@ -35,19 +35,19 @@ $mixed = & dotnet $cli compile $mixedProject $engine (Join-Path $mixedCase 'pack
 if ($LASTEXITCODE) { throw 'Mixed deployment package build failed.' }
 $target = Join-Path $mixedCase 'installed'
 $setup = $mixed.artifacts[0]
-$failed = (& $setup --silent --directory $target --components optional-app 2>&1) -join "`n"
+$failed = (& $setup --silent --directory $target --components optional-app 2>&1 | Out-String) -join "`n"
 if ($LASTEXITCODE -ne 4 -or (Test-Path -LiteralPath $target) -or $failed -notmatch 'Microsoft\.NETCore\.App 999\.0\.0') {
     throw 'The optional application did not block installation with its missing prerequisite.'
 }
-& $setup --silent --directory $target --components ''
+& $setup --silent --directory $target --components '' | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath (Join-Path $target 'optional'))) {
     throw 'An unselected optional runtime prevented base installation or leaked optional files.'
 }
 $greeting = & (Join-Path $target 'base/Example.Console.exe')
 if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET console app.') { throw 'The installed base application failed.' }
-& $setup --silent --directory $target --repair
+& $setup --silent --directory $target --repair | Out-Host
 if ($LASTEXITCODE) { throw 'Repair forgot the persisted component selection.' }
-& $setup --silent --directory $target --uninstall
+& $setup --silent --directory $target --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Mixed deployment uninstall failed.' }
 Write-Output 'PASS: mixed deployment applies only selected runtime prerequisites and preserves selection on repair.'
 
@@ -63,7 +63,7 @@ foreach ($phase in 'preInstall', 'postInstall') {
     if ($LASTEXITCODE) { throw "Could not compile $phase timeout fixture." }
     $target = Join-Path $timeoutCase "$phase-installed"
     $log = Join-Path $timeoutCase "$phase.log"
-    & $result.artifacts[0] --silent --directory $target --allow-actions --log $log
+    & $result.artifacts[0] --silent --directory $target --allow-actions --log $log | Out-Host
     $committed = Test-Path -LiteralPath (Join-Path $target 'Example.Console.exe') -PathType Leaf
     if ($LASTEXITCODE -ne 4 -or
         (Get-Content -LiteralPath $log -Raw) -notmatch 'Action exceeded its 1-second timeout: Example\.Console\.exe' -or
@@ -72,7 +72,7 @@ foreach ($phase in 'preInstall', 'postInstall') {
         throw "Unexpected state after $phase timeout. See $log."
     }
     if ($committed) {
-        & $result.artifacts[0] --silent --directory $target --uninstall --allow-actions
+        & $result.artifacts[0] --silent --directory $target --uninstall --allow-actions | Out-Host
         if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall after postInstall timeout.' }
     }
 }
@@ -81,7 +81,7 @@ Write-Output 'PASS: preInstall timeout discards staging; postInstall timeout pre
 $baseSetup = (Get-ChildItem -LiteralPath (Join-Path $output 'dotnet-console/package') -Filter '*-Setup.exe').FullName
 $target = Join-Path $timeoutCase 'interrupted-upgrade'
 $receipt = Join-Path $target '.relaxpack.json'
-& $baseSetup --silent --directory $target
+& $baseSetup --silent --directory $target | Out-Host
 if ($LASTEXITCODE) { throw 'Could not prepare the interrupted upgrade fixture.' }
 $oldReceiptDigest = (Get-FileHash -LiteralPath $receipt).Hash
 $exe = Join-Path $target 'Example.Console.exe'
@@ -120,11 +120,11 @@ $config.Remove('actions')
 $config | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $timeoutProject -Encoding utf8
 $retry = & dotnet $cli compile $timeoutProject $engine (Join-Path $timeoutCase 'retry-setup') | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not compile the retry fixture.' }
-& $retry.artifacts[0] --silent --directory $target
+& $retry.artifacts[0] --silent --directory $target | Out-Host
 if ($LASTEXITCODE -or (Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json).product.version -cne $config.product.version) {
     throw 'Retry did not upgrade the previous installation.'
 }
-& $retry.artifacts[0] --silent --directory $target --uninstall
+& $retry.artifacts[0] --silent --directory $target --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $sentinel).Hash -cne $sentinelDigest) {
     throw 'The retried setup did not uninstall cleanly or changed external data.'
 }
@@ -151,7 +151,7 @@ if ($requirement.rollForward -cne 'LatestMajor' -or $requirement.minimumVersion 
 $result = & dotnet $cli compile $rollForwardProject $engine (Join-Path $rollForwardCase 'package') | ConvertFrom-Json
 if ($LASTEXITCODE) { throw 'Could not compile the roll-forward fixture.' }
 $target = Join-Path $rollForwardCase 'installed'
-& $result.artifacts[0] --silent --directory $target
+& $result.artifacts[0] --silent --directory $target | Out-Host
 if ($LASTEXITCODE) { throw 'Setup rejected the later major runtime allowed by LatestMajor.' }
 $greeting = & (Join-Path $target 'Example.Console.exe')
 if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET console app.') { throw 'The .NET host did not run the roll-forward fixture.' }
@@ -191,6 +191,6 @@ try {
 } finally { $process.Dispose() }
 Write-Output "PASS: the installed $architecture apphost launched with its private .NET runtime."
 
-& $result.artifacts[0] --silent --directory $target --uninstall
+& $result.artifacts[0] --silent --directory $target --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Could not uninstall the roll-forward fixture.' }
 Write-Output 'PASS: LatestMajor import, installation and application launch with the later runtime.'

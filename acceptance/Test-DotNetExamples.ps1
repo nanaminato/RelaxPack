@@ -31,11 +31,11 @@ $legacyBuild = & dotnet $cli compile $frameworkProject $engine (Join-Path $frame
 if ($LASTEXITCODE) { throw '.NET Framework package build failed.' }
 $legacySetup = $legacyBuild.artifacts[0]
 $legacyTarget = Join-Path $frameworkCase 'installed'
-& $legacySetup --silent --directory $legacyTarget
+& $legacySetup --silent --directory $legacyTarget | Out-Host
 if ($LASTEXITCODE) { throw '.NET Framework example install failed.' }
 $greeting = & (Join-Path $legacyTarget 'Example.Framework.exe')
 if ($LASTEXITCODE -or $greeting -cne 'Hello from a .NET Framework app.') { throw '.NET Framework example failed to run.' }
-& $legacySetup --silent --directory $legacyTarget --uninstall
+& $legacySetup --silent --directory $legacyTarget --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $legacyTarget)) { throw '.NET Framework example uninstall failed.' }
 Write-Output 'PASS: inspect, package, install, run and uninstall a .NET Framework application.'
 
@@ -83,7 +83,7 @@ foreach ($app in @(
     if ($LASTEXITCODE) { throw "Package build failed for $($app.name)." }
     $setup = $result.artifacts[0]
     $target = Join-Path $case 'installed'
-    & $setup --silent --directory $target
+    & $setup --silent --directory $target | Out-Host
     if ($LASTEXITCODE) { throw "Setup failed for $($app.name)." }
     if ($app.native) {
         $nativeFile = 'native/Example.Native.dll'
@@ -117,7 +117,7 @@ foreach ($app in @(
             $before = (Get-FileHash -LiteralPath $installedExe).Hash
             foreach ($operation in '--repair', '--uninstall') {
                 $lockedLog = Join-Path $case "occupied$operation.log"
-                $failure = (& $setup --silent --language ja-JP --directory $target $operation --log $lockedLog 2>&1) -join "`n"
+                $failure = (& $setup --silent --language ja-JP --directory $target $operation --log $lockedLog 2>&1 | Out-String) -join "`n"
                 if ($LASTEXITCODE -ne 4 -or
                     $failure -notmatch 'ファイルは使用中です。' -or
                     $failure -notmatch 'Example\.Console\.(exe|dll)' -or
@@ -134,12 +134,12 @@ foreach ($app in @(
             if (!$process.HasExited) { $process.Kill(); $process.WaitForExit() }
             $process.Dispose()
         }
-        & $setup --silent --directory $target --repair
+        & $setup --silent --directory $target --repair | Out-Host
         if ($LASTEXITCODE) { throw 'Repair failed after the installed executable exited.' }
         Write-Output 'PASS: running executable blocks repair and uninstall; both can be retried after exit.'
     }
     $uninstallLog = Join-Path $case 'uninstall.log'
-    & $setup --silent --directory $target --uninstall --log $uninstallLog
+    & $setup --silent --directory $target --uninstall --log $uninstallLog | Out-Host
     if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw "Uninstall failed for $caseName. See $uninstallLog." }
     Write-Output "PASS: publish, initialize, install, run and uninstall $(Split-Path $case -Leaf)."
 }

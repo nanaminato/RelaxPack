@@ -132,7 +132,7 @@ dotnet $cli compile project.json out/engine/RelaxPack.Bootstrapper.exe out/signe
 & $signTool verify /pa /v out/signed/Example.PlainFiles-1.0-Setup.exe
 ```
 
-Setup 支持 `--silent`、`--gui`、`--directory PATH`、`--repair`、`--uninstall`、`--log NEW_FILE`、`--language TAG` 和 `--language-file FILE`。无参数且没有重定向输入时，Setup 使用原生 Windows 对话框。自动化使用 `--silent`，带参数的图形安装使用 `--gui`。退出码 0 表示成功，2 表示用法错误，4 表示失败，5 表示取消。
+Setup 支持 `--silent`、`--gui`、`--directory PATH`、`--repair`、`--uninstall`、`--log NEW_FILE`、`--language TAG` 和 `--language-file FILE`。双击 Setup 打开图形安装器，不会弹出终端。自动化使用 `--silent`，带参数的图形安装使用 `--gui`。若 Shell 启动图形程序后立即返回，自动化需要显式等待安装进程结束后再读取退出码。退出码 0 表示成功，2 表示用法错误，4 表示失败，5 表示取消。
 
 Setup 必须能打开指定的新日志文件才开始部署。日志中的 `RESULT SUCCESS`、`RESULT FAILED` 或 `RESULT CANCELLED` 及退出码与界面语言无关。故障记录包含异常类型、HRESULT 和诊断。早退或进程中断可能缺少结果行，自动化应同时读取进程退出码。若日志在运行期间无法继续写入，Setup 会在 stderr 提示一次并继续事务。
 
@@ -144,7 +144,7 @@ Studio 的 **安装程序消息** 对应 `installerCatalogs`，可按语言和�
 ]
 ```
 
-Setup 按完整语言标签、上级标签和匹配的内置语言查找消息，缺失内容用内置文案填充。当前用户范围内，显式外部语言文件优先。品牌、组件说明和许可证还可回退到 `en-US`。图形安装器初始语言随 Windows，可用 `--language TAG` 预选。内置界面包括英语、简体中文、繁体中文和日语。
+Setup 按完整语言标签、上级标签和匹配的内置语言查找消息，缺失内容用内置文案填充。当前用户范围内，显式外部语言文件优先。品牌、组件说明和许可证还可回退到 `en-US`。四步图形向导的语言选择器位于欢迎页，初始语言随 Windows，可用 `--language TAG` 预选。当前用户首次安装、可编辑目标目录且最多五个可选组件时使用四步向导。切换语言会立即更新向导文案和组件名称。内置界面包括英语、简体中文、繁体中文和日语。
 
 确认页显示发布者、安装范围、目标目录和版本。同版本交互安装可选择修复或重装，显式选择组件时除外。取消会在提交前丢弃暂存文件。升级或修复在开始提交前保留原安装。交互确认默认聚焦 **取消**。许可通过 `licenses` 数组配置，每项包含 `language` 和 `text`，并应提供 `en-US` 回退。静默部署可通过 `--silent --accept-license` 确认已接受许可。
 
@@ -168,7 +168,7 @@ Setup 按完整语言标签、上级标签和匹配的内置语言查找消息�
 
 Setup 校验收据所记录的快捷方式、注册表值和环境变量后才进行修改或删除。外部操作沿用 Setup 的 Windows 令牌。安装前操作从暂存目录运行，卸载前操作从安装目录运行，失败会阻止提交。安装后操作从已提交的目录运行，卸载后操作从移除目录运行，失败在提交后报告。
 
-使用 `--silent --components manual,examples` 明确选择组件，空列表只安装基础文件。全新安装默认按包配置选择，升级和修复保留收据中仍有效的选择。图形模式未传入组件列表时，会逐个询问可选组件。
+使用 `--silent --components manual,examples` 明确选择组件，空列表只安装基础文件。全新安装默认按包配置选择，升级和修复保留收据中仍有效的选择。图形模式未传入组件列表时，四步向导在安装选项页集中显示可选组件，其他安装对话框会逐个询问。
 
 ### .NET 运行时
 

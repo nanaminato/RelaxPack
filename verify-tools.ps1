@@ -55,10 +55,10 @@ if ((Get-FileHash -LiteralPath $portableProgram).Hash -cne (Get-FileHash -Litera
 $message = & $portableProgram
 if ($LASTEXITCODE -or $message -cne 'Hello from a plain Windows program.') { throw 'Portable program did not run as expected.' }
 
-& $setup --silent --directory $target
+& $setup --silent --directory $target | Out-Host
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath (Join-Path $target 'hello.cmd') -PathType Leaf)) {
     throw 'Bundled setup failed to install.'
 }
-& $setup --silent --directory $target --uninstall
+& $setup --silent --directory $target --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $target)) { throw 'Bundled setup failed to uninstall.' }
 "PASS $Architecture tool bundle compile, portable launch, verification, silent install and uninstall."

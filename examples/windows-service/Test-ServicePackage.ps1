@@ -85,7 +85,7 @@ if ($CheckUnelevated) {
     Assert-ServiceFixtureAbsent
     $report.permissionRejections = foreach ($check in $checks) {
         $options = $check.Options
-        $diagnostic = & $check.Executable @options --silent --language en-US 2>&1
+        $diagnostic = & $check.Executable @options --silent --language en-US 2>&1 | Out-String
         $exitCode = $LASTEXITCODE
         if ($exitCode -ne 4 -or "$diagnostic" -notlike '*Run silent all-users operations from an elevated process.*') {
             throw "Expected a permission rejection for $($check.Operation), got exit $exitCode. $diagnostic"
@@ -100,7 +100,7 @@ if (!$RunElevated) {
 }
 
 function Invoke-Setup($package, [int] $expected, [string[]] $options = @()) {
-    & $package.Setup --silent @options
+    & $package.Setup --silent @options | Out-Host
     if ($LASTEXITCODE -ne $expected) { throw "Setup $($package.Version) exited $LASTEXITCODE; expected $expected." }
 }
 
@@ -147,7 +147,7 @@ try {
         throw 'Cached machine uninstaller hash mismatch.'
     }
     foreach ($package in $packages) { Remove-Item -LiteralPath $package.Setup }
-    & $cachedEngine --silent --uninstall-machine-receipt --product-id $product
+    & $cachedEngine --silent --uninstall-machine-receipt --product-id $product | Out-Host
     if ($LASTEXITCODE) { throw "Independent machine uninstall exited $LASTEXITCODE." }
     if ((Get-Service -Name $name -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $app)) {
         throw 'The test service or installed app directory remained after uninstall.'

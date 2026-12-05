@@ -150,7 +150,7 @@ foreach ($verb in 'validate', 'plan') {
 }
 
 $plainTarget = Join-Path $output 'plain-files-installed'
-& $plainSetup --silent --directory $plainTarget
+& $plainSetup --silent --directory $plainTarget | Out-Host
 if ($LASTEXITCODE) { throw 'Plain-files setup failed.' }
 $plainCommand = Join-Path $plainTarget 'hello.cmd'
 $originalCommand = Join-Path $sourceRoot 'examples/files/payload/hello.cmd'
@@ -161,6 +161,6 @@ $greeting = & $plainCommand
 if ($LASTEXITCODE -or $greeting -cne 'Hello from a plain Windows program.') {
     throw 'The installed plain-files command did not run as expected.'
 }
-& $plainSetup --silent --directory $plainTarget --uninstall
+& $plainSetup --silent --directory $plainTarget --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $plainTarget)) { throw 'Plain-files uninstall failed.' }
 Write-Output 'PASS: install, run and uninstall the plain Windows files example.'

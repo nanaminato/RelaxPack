@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Diagnostics;
 using System.ComponentModel;
 
+bool redirectedInput = SetupConsole.Initialize(args);
 var catalog = new Catalog();
 bool showDialogs = false;
 string dialogTitle = "RelaxPack";
@@ -116,7 +117,7 @@ try
         Console.Error.WriteLine(catalog["setupPreviewOptions"]);
         return 2;
     }
-    showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !Console.IsInputRedirected));
+    showDialogs = OperatingSystem.IsWindows() && !silent && (preview || gui || (args.Length == 0 && !redirectedInput));
     if (machineReceipt && OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     {
         if (!Paths.IsProductId(productId))
@@ -143,40 +144,36 @@ try
         throw new InvalidDataException(catalog["machineFixedOptions"]);
     string desiredLanguage = language ?? CultureInfo.CurrentUICulture.Name;
     var builtIn = catalog;
-    if (showDialogs && language is null)
+    var languageTags = Catalog.Languages
+        .Concat((manifest.InstallerCatalogs ?? []).Select(item => item.Language))
+        .Concat((manifest.Branding ?? []).Select(item => item.Language))
+        .Concat((manifest.Licenses ?? []).Select(item => item.Language))
+        .Concat((manifest.ComponentTranslations ?? []).Select(item => item.Language))
+        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    var languageLabels = languageTags.Select(tag => tag switch
     {
-        var tags = Catalog.Languages
-            .Concat((manifest.InstallerCatalogs ?? []).Select(item => item.Language))
-            .Concat((manifest.Branding ?? []).Select(item => item.Language))
-            .Concat((manifest.Licenses ?? []).Select(item => item.Language))
-            .Concat((manifest.ComponentTranslations ?? []).Select(item => item.Language))
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var labels = tags.Select(tag => tag switch
+        "en-US" => "English (en-US)",
+        "zh-CN" => "简体中文 (zh-CN)",
+        "zh-TW" => "繁體中文 (zh-TW)",
+        "ja-JP" => "日本語 (ja-JP)",
+        _ => tag
+    }).ToArray();
+    string selectedLanguage = FindTranslation(languageTags, tag => tag, desiredLanguage, builtIn.DefaultLanguage)!;
+    Catalog BuildCatalog(string tag)
+    {
+        var messages = new Dictionary<string, string>(StringComparer.Ordinal);
+        var catalogs = manifest.InstallerCatalogs ?? [];
+        foreach (string candidate in LanguageFallback(tag, builtIn.DefaultLanguage, includeEnglish: false).Reverse())
         {
-            "en-US" => "English (en-US)",
-            "zh-CN" => "简体中文 (zh-CN)",
-            "zh-TW" => "繁體中文 (zh-TW)",
-            "ja-JP" => "日本語 (ja-JP)",
-            _ => tag
-        }).ToArray();
-        string defaultTag = FindTranslation(tags, tag => tag, desiredLanguage, builtIn.DefaultLanguage)!;
-        int selected = TextDialog.ChooseLanguage(manifest.Product.Name, builtIn["selectLanguage"],
-            builtIn["continueButton"], builtIn["cancelButton"], labels, Array.IndexOf(tags, defaultTag));
-        if (selected < 0)
-            return 5;
-        language = desiredLanguage = tags[selected];
-        builtIn = new Catalog(language);
+            var translation = catalogs.FirstOrDefault(item => item.Language.Equals(candidate, StringComparison.OrdinalIgnoreCase));
+            if (translation is not null)
+                foreach (var (key, value) in translation.Messages)
+                    messages[key] = value;
+        }
+        return new Catalog(tag, languageFile, messages);
     }
-    var embedded = new Dictionary<string, string>(StringComparer.Ordinal);
-    var catalogs = manifest.InstallerCatalogs ?? [];
-    foreach (string tag in LanguageFallback(desiredLanguage, builtIn.DefaultLanguage, includeEnglish: false).Reverse())
-    {
-        var translation = catalogs.FirstOrDefault(item => item.Language.Equals(tag, StringComparison.OrdinalIgnoreCase));
-        if (translation is not null)
-            foreach (var (key, value) in translation.Messages)
-                embedded[key] = value;
-    }
-    catalog = new Catalog(language, languageFile, embedded);
+    catalog = BuildCatalog(selectedLanguage);
+    desiredLanguage = selectedLanguage;
     if (manifest.DriverValidationOnly && (preview || operation != "install" || registerApp))
         throw new InvalidDataException(catalog["driverValidationUsage"]);
     if (preview && silent)
@@ -190,12 +187,13 @@ try
     dialogTitle = branding?.Title ?? manifest.Product.Name;
     if (preview)
         dialogTitle = $"{catalog["previewTitle"]} — {dialogTitle}";
-    ComponentText? DescribeComponent(InstallComponent component)
+    ComponentText? DescribeComponentFor(InstallComponent component, string languageTag)
     {
         var entries = (manifest.ComponentTranslations ?? []).Where(item =>
             item.Component.Equals(component.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
-        return FindTranslation(entries, item => item.Language, desiredLanguage, catalog.DefaultLanguage);
+        return FindTranslation(entries, item => item.Language, languageTag, builtIn.DefaultLanguage);
     }
+    ComponentText? DescribeComponent(InstallComponent component) => DescribeComponentFor(component, desiredLanguage);
     bool ChooseOptionalComponent(InstallComponent component, bool selected)
     {
         var translation = DescribeComponent(component);
@@ -247,7 +245,47 @@ try
                 return 5;
         }
     }
-    if (showDialogs)
+    bool usedInstallWizard = false;
+    var wizardComponents = manifest.Components ?? [];
+    if (canChooseDirectory && wizardComponents.Length <= 5 &&
+        (preview || Installer.ReadInstalledVersion(directory, manifest.Product.Id) is null))
+    {
+        var selected = ComponentSelection.Resolve(wizardComponents, components);
+        var options = components is null
+            ? wizardComponents.Select(component => new TextDialog.WizardOption(component.Id,
+                DescribeComponent(component)?.Name ?? component.Name, selected.Contains(component.Id),
+                tag => DescribeComponentFor(component, tag)?.Name ?? component.Name)).ToArray()
+            : [];
+        var languageChoices = languageTags.Select((tag, index) =>
+            new TextDialog.LanguageChoice(tag, languageLabels[index])).ToArray();
+        int languageIndex = Array.FindIndex(languageTags,
+            tag => tag.Equals(selectedLanguage, StringComparison.OrdinalIgnoreCase));
+        var result = TextDialog.RunInstallWizard(branding?.Title ?? manifest.Product.Name, manifest.Product,
+            catalog, directory, options,
+            manifest.Files.Sum(file => file.Bytes), preview, manifest.LaunchAfterInstall is not null, candidate =>
+            {
+                if (!Path.IsPathFullyQualified(candidate))
+                    throw new IOException(catalog["requireAbsoluteDirectory"]);
+                return Installer.CheckUserDestination(candidate);
+            }, languageChoices, Math.Max(languageIndex, 0), BuildCatalog);
+        if (result is null)
+            return 5;
+        if (preview)
+            return 0;
+
+        desiredLanguage = result.Language;
+        catalog = BuildCatalog(desiredLanguage);
+        branding = manifest.Branding is { } languageBranding
+            ? FindTranslation(languageBranding, item => item.Language, desiredLanguage, catalog.DefaultLanguage)
+            : null;
+        dialogTitle = branding?.Title ?? manifest.Product.Name;
+        directory = result.Directory;
+        canChooseDirectory = false;
+        usedInstallWizard = Installer.ReadInstalledVersion(directory, manifest.Product.Id) is null;
+        if (usedInstallWizard)
+            components ??= result.Components;
+    }
+    if (showDialogs && !usedInstallWizard)
     {
         if (canChooseDirectory)
         {
@@ -277,7 +315,7 @@ try
             }
         }
         string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
-        string operationLabel = catalog[preview ? "previewTitle" : operation];
+        string operationLabel = catalog[preview ? "previewHeading" : operation];
         bool offerMaintenance = false;
         if (operation == "install" && currentVersion is not null)
         {
@@ -306,7 +344,7 @@ try
         else if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
             return 5;
     }
-    else if (!silent)
+    else if (!silent && !showDialogs)
     {
         if (branding is not null)
         {
@@ -420,12 +458,14 @@ try
         Log(catalog["complete"]);
         if (showDialogs)
         {
-            if (operation == "install" && manifest.LaunchAfterInstall is { } application && OperatingSystem.IsWindows()
-                && !MachineInstall.IsAdministrator())
+            bool canLaunch = operation == "install" && manifest.LaunchAfterInstall is not null &&
+                OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator();
+            bool launch = usedInstallWizard
+                ? TextDialog.FinishInstallWizard(dialogTitle, manifest.Product, catalog, directory, canLaunch)
+                : canLaunch && TextDialog.OfferLaunch(dialogTitle, manifest.Product.Name, catalog["complete"],
+                    catalog["launchInstalled"], catalog["closeButton"]);
+            if (launch && manifest.LaunchAfterInstall is { } application)
             {
-                if (TextDialog.OfferLaunch(dialogTitle, manifest.Product.Name, catalog["complete"],
-                    catalog["launchInstalled"], catalog["closeButton"]))
-                {
                     try
                     {
                         using var launched = Installer.LaunchInstalledApplication(directory, manifest.Files.Single(file => file.Path == application));
@@ -436,9 +476,8 @@ try
                         Log(error.Message);
                         ShowResult(dialogTitle, catalog, "launchFailed", error.Message);
                     }
-                }
             }
-            else
+            else if (!usedInstallWizard && !canLaunch)
                 ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
         }
         WriteLog("RESULT SUCCESS exitCode=0");

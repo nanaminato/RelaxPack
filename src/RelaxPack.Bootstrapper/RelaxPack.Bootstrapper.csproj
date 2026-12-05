@@ -6,7 +6,7 @@
   </ItemGroup>
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <OutputType>WinExe</OutputType>
     <TargetFramework>net11.0</TargetFramework>
     <Version>0.1.10</Version>
     <ImplicitUsings>enable</ImplicitUsings>
