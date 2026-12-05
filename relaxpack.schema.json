@@ -183,6 +183,7 @@
         }
       }
     },
+    "folderPicker": { "enum": [null, "modern", "classic"], "default": "modern", "description": "Folder selection dialog used by graphical Setup." },
     "installDirectory": { "type": ["string", "null"], "description": "Optional directory template. User scope starts with {localAppData}/ and supports {productId} as a whole segment. Machine scope uses {programFiles}/RelaxPack.{productId}/App." },
     "components": {
       "type": ["array", "null"],

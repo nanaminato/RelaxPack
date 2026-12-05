@@ -196,6 +196,15 @@ try
             bool explicitEngine = args.Length >= 4 && !args[3].StartsWith("--", StringComparison.Ordinal);
             int optionIndex = explicitEngine ? 4 : 3;
             string[] options = args[optionIndex..];
+            string? folderPicker = null;
+            int pickerIndex = Array.IndexOf(options, "--folder-picker");
+            if (pickerIndex >= 0)
+            {
+                if (pickerIndex + 1 == options.Length || options[pickerIndex + 1] is not ("modern" or "classic"))
+                    return Report(new("USAGE", catalog["cliUsage"]), 2);
+                folderPicker = options[pickerIndex + 1];
+                options = [.. options[..pickerIndex], .. options[(pickerIndex + 2)..]];
+            }
             static bool IsDriverOption(string option) =>
                 option is "--driver-validation-only" or "--driver-store-deployment" or "--driver-device-deployment";
             string? driverOption = null;
@@ -219,7 +228,10 @@ try
             string? engine = explicitEngine ? args[2] : FindBundledEngine();
             if (engine is null)
                 return Report(new("ENGINE_NOT_FOUND", "Install the complete RelaxPack bundle or supply ENGINE explicitly."), 4);
-            var artifacts = PackageCompiler.CompileWithArtifacts(PackageCompiler.Load(args[1]), args[1], engine, args[optionIndex - 1],
+            var project = PackageCompiler.Load(args[1]);
+            if (folderPicker is not null)
+                project = project with { FolderPicker = folderPicker };
+            var artifacts = PackageCompiler.CompileWithArtifacts(project, args[1], engine, args[optionIndex - 1],
                 signing, driverOption == "--driver-validation-only", driverOption == "--driver-store-deployment",
                 driverOption == "--driver-device-deployment");
             return Report(new("OK", catalog["built"], artifacts.Select(artifact => artifact.Path).ToArray(), artifacts));
@@ -293,7 +305,7 @@ static string[] Usage() =>
         "validate PROJECT",
         "plan PROJECT",
         "plan --deployment PROJECT [--components ID,ID]",
-        "compile PROJECT [ENGINE] OUTPUT [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]]",
+        "compile PROJECT [ENGINE] OUTPUT [--folder-picker modern|classic] [--sign-tool PATH --certificate THUMBPRINT [--timestamp URL]]",
         "compile PROJECT [ENGINE] OUTPUT --driver-validation-only [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",
         "compile PROJECT [ENGINE] OUTPUT --driver-store-deployment [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",
         "compile PROJECT [ENGINE] OUTPUT --driver-device-deployment [--sign-tool EXE --certificate THUMBPRINT [--timestamp URL]]",

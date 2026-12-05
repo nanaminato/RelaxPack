@@ -47,10 +47,10 @@ internal static unsafe partial class TextDialog
         _ => throw new OperationCanceledException()
     };
 
-    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline, string browse)
+    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline, string browse, bool classicPicker)
     {
         var edited = new char[32768];
-        return Show(title, path, heading, accept, decline, edited, skip: browse) == AcceptId
+        return Show(title, path, heading, accept, decline, edited, skip: browse, classicPicker: classicPicker) == AcceptId
             ? new string(edited, 0, Array.IndexOf(edited, '\0')) : null;
     }
 
@@ -69,7 +69,7 @@ internal static unsafe partial class TextDialog
 
     private static nint Show(string title, string text, string heading, string? accept, string decline, char[]? edited,
         nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false, bool focusDecline = false,
-        bool fitText = true, bool language = false, string languageBody = "", string languageBrand = "")
+        bool fitText = true, bool language = false, string languageBody = "", string languageBrand = "", bool classicPicker = false)
     {
         bool shortText = fitText && text.Length <= 320 && text.Count(character => character == '\n') <= 7;
         byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
@@ -90,7 +90,7 @@ internal static unsafe partial class TextDialog
                 var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
                     choices, selected, smallIcon, largeIcon, 0, 0, 0, 0,
                     focusDecline || accept is null ? DeclineId : !includeByDefault && skip is not null && edited is null ? SkipId : AcceptId,
-                    language);
+                    language, classicPicker);
                 nint result = DialogBoxIndirectParam(module, layout, 0, &HandleMessage, (nint)(&documentData));
                 if (result == -1)
                     throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
@@ -110,7 +110,7 @@ internal static unsafe partial class TextDialog
 
     private record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
         int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont, nint ProductFont, nint BodyFont, nint SmallFont,
-        ushort DefaultAction, bool Language);
+        ushort DefaultAction, bool Language, bool ClassicPicker);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
         string? skip, bool includeByDefault, bool focusDecline, bool shortText, bool language, string languageBody,
@@ -407,9 +407,12 @@ internal static unsafe partial class TextDialog
             var data = *(DocumentData*)GetWindowLongPtr(window, dialogUser);
             if (wParam == SkipId && data.Capacity != 0)
             {
-                if (FolderPicker.TrySelect(window, (char*)data.Destination, (uint)data.Capacity))
+                string original = new((char*)data.Contents, 0, data.Length);
+                bool chosen = data.ClassicPicker
+                    ? FolderPicker.TrySelect(window, (char*)data.Destination, (uint)data.Capacity)
+                    : FolderPicker.TrySelectModern(window, Path.GetDirectoryName(original), (char*)data.Destination, (uint)data.Capacity);
+                if (chosen)
                 {
-                    string original = new((char*)data.Contents, 0, data.Length);
                     string leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(original));
                     string candidate = Path.Join(new string((char*)data.Destination), leaf);
                     if (candidate.Length < data.Capacity)

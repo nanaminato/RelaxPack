@@ -102,7 +102,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallerCatalog[]? InstallerCatalogs = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? InstalledAppIcon = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchAfterInstall = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallDriver[]? Drivers = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstallDriver[]? Drivers = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FolderPicker = null)
 {
     public void Validate()
     {
@@ -125,6 +126,7 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             || EnvironmentVariables is { Length: > 0 } || Actions is { Length: > 0 });
         ValidateInstalledAppIcon(InstalledAppIcon, RegisterInstalledApp);
         ValidateLaunchAfterInstall(LaunchAfterInstall, Scope);
+        ValidateFolderPicker(FolderPicker);
         RegistryString.Validate(Registry);
         UserEnvironmentVariable.Validate(EnvironmentVariables);
         InstallAction.Validate(Actions);
@@ -175,6 +177,12 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
             if (string.IsNullOrWhiteSpace(pattern) || pattern.Contains('\\') || pattern.Contains(':'))
                 throw ProjectValidation.Error($"{path}[{index}]", "Use a nonempty relative pattern with forward slashes.");
         }
+    }
+
+    internal static void ValidateFolderPicker(string? picker)
+    {
+        if (picker is not (null or "modern" or "classic"))
+            throw ProjectValidation.Error("$.folderPicker", "Choose modern or classic for the installer folder picker.");
     }
 
     internal static void ValidateLaunchAfterInstall(string? executable, string? scope)
@@ -252,7 +260,8 @@ public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverDeviceDeployment = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SharedDriverClaims = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool DriverUpgradeRecovery = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstalledDriverDevice[]? DriverDeviceInstances = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] InstalledDriverDevice[]? DriverDeviceInstances = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? FolderPicker = null);
 
 public sealed record InstallerBranding(string Language, string Title, string Description)
 {

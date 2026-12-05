@@ -136,6 +136,8 @@ Setup 支持 `--silent`、`--gui`、`--directory PATH`、`--repair`、`--uninsta
 
 Setup 必须能打开指定的新日志文件才开始部署。日志中的 `RESULT SUCCESS`、`RESULT FAILED` 或 `RESULT CANCELLED` 及退出码与界面语言无关。故障记录包含异常类型、HRESULT 和诊断。早退或进程中断可能缺少结果行，自动化应同时读取进程退出码。若日志在运行期间无法继续写入，Setup 会在 stderr 提示一次并继续事务。
 
+打包时可在项目 JSON 中设置 `"folderPicker": "classic"`，或给 `relaxpack compile` 加 `--folder-picker classic`。默认是 `modern`，使用 Windows 大窗口。命令行参数优先于项目设置。安装向导只显示一个「浏览…」按钮。
+
 Studio 的 **安装程序消息** 对应 `installerCatalogs`，可按语言和消息键嵌入自定义文案。以下配置添加法语完成消息。
 
 ```json

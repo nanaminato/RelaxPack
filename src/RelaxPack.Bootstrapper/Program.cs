@@ -267,7 +267,7 @@ try
                 if (!Path.IsPathFullyQualified(candidate))
                     throw new IOException(catalog["requireAbsoluteDirectory"]);
                 return Installer.CheckUserDestination(candidate);
-            }, languageChoices, Math.Max(languageIndex, 0), BuildCatalog);
+            }, languageChoices, Math.Max(languageIndex, 0), BuildCatalog, classicPicker: manifest.FolderPicker == "classic");
         if (result is null)
             return 5;
         if (preview)
@@ -293,7 +293,8 @@ try
             while (true)
             {
                 string? selected = TextDialog.ChooseDirectory(dialogTitle, candidate, catalog["selectDirectory"],
-                    catalog["continueButton"], catalog["cancelButton"], catalog["browseParentDirectory"]);
+                    catalog["continueButton"], catalog["cancelButton"], catalog["browseParentDirectory"],
+                    classicPicker: manifest.FolderPicker == "classic");
                 if (selected is null)
                     return 5;
                 candidate = selected;

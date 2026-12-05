@@ -129,6 +129,7 @@ public static class Bundle
         Shortcut.Validate(manifest.Shortcuts, components);
         Project.ValidateInstalledAppIcon(manifest.InstalledAppIcon, manifest.RegisterInstalledApp);
         Project.ValidateLaunchAfterInstall(manifest.LaunchAfterInstall, manifest.Scope);
+        Project.ValidateFolderPicker(manifest.FolderPicker);
         RegistryString.Validate(manifest.Registry);
         UserEnvironmentVariable.Validate(manifest.EnvironmentVariables);
         InstallAction.Validate(manifest.Actions);

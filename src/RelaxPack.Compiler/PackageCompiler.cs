@@ -319,7 +319,8 @@ public static class PackageCompiler
                     InstallerCatalogs: project.InstallerCatalogs, InstalledAppIcon: project.InstalledAppIcon,
                     LaunchAfterInstall: project.LaunchAfterInstall, Drivers: project.Drivers, DriverValidationOnly: driverValidationOnly,
                     DriverStoreDeployment: driverStoreDeployment, DriverDeviceDeployment: driverDeviceDeployment,
-                    SharedDriverClaims: driverStoreDeployment, DriverUpgradeRecovery: driverStoreDeployment);
+                    SharedDriverClaims: driverStoreDeployment, DriverUpgradeRecovery: driverStoreDeployment,
+                    FolderPicker: project.FolderPicker);
                 using var entry = CreateEntry(zip, Bundle.ManifestName).Open();
                 JsonSerializer.Serialize(entry, manifest, PackJson.Default.Manifest);
             }

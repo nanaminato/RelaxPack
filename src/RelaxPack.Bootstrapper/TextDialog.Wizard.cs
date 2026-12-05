@@ -23,14 +23,14 @@ internal static unsafe partial class TextDialog
 
     private sealed class WizardState(string title, Product product, Catalog catalog, string directory, WizardOption[] options,
         long bytes, bool preview, bool complete, bool canLaunch, Func<string, string>? validate,
-        LanguageChoice[]? languages = null, string? selectedLanguage = null, Func<string, Catalog>? createCatalog = null)
+        LanguageChoice[]? languages = null, string? selectedLanguage = null, Func<string, Catalog>? createCatalog = null, bool classicPicker = false)
     {
         public readonly string Title = title;
         public readonly Product Product = product;
         public Catalog Catalog = catalog;
         public readonly WizardOption[] Options = options;
         public readonly long Bytes = bytes;
-        public readonly bool Preview = preview, CanLaunch = canLaunch;
+        public readonly bool Preview = preview, CanLaunch = canLaunch, ClassicPicker = classicPicker;
         public readonly Func<string, string>? Validate = validate;
         public readonly LanguageChoice[] Languages = languages ?? [];
         public readonly Func<string, Catalog>? CreateCatalog = createCatalog;
@@ -44,13 +44,13 @@ internal static unsafe partial class TextDialog
 
     public static WizardSelection? RunInstallWizard(string title, Product product, Catalog catalog, string directory,
         WizardOption[] options, long bytes, bool preview, bool canLaunch, Func<string, string> validate,
-        LanguageChoice[]? languages = null, int languageIndex = 0, Func<string, Catalog>? createCatalog = null)
+        LanguageChoice[]? languages = null, int languageIndex = 0, Func<string, Catalog>? createCatalog = null, bool classicPicker = false)
     {
         var available = languages ?? [];
         string initial = available.Length == 0 ? catalog.DefaultLanguage
             : available[Math.Clamp(languageIndex, 0, available.Length - 1)].Tag;
         var state = new WizardState(title, product, catalog, directory, options, bytes, preview, false, canLaunch, validate,
-            available, initial, createCatalog);
+            available, initial, createCatalog, classicPicker);
         return ShowWizard(state) == AcceptId
             ? new(state.Directory, state.Options.Where((_, index) => state.Selected[index]).Select(option => option.Id).ToArray(),
                 state.SelectedLanguage)
@@ -340,15 +340,21 @@ internal static unsafe partial class TextDialog
                     RenderWizardPage(window, data);
                     return 1;
                 case WizardBrowse:
+                    string candidate = ReadWizardPath(window, data.Directory);
+                    string? initial = Path.IsPathFullyQualified(candidate) ? Path.GetDirectoryName(candidate) : null;
                     var path = new char[32768];
                     fixed (char* output = path)
-                        if (FolderPicker.TrySelect(window, output, (uint)path.Length))
+                    {
+                        bool chosen = data.ClassicPicker ? FolderPicker.TrySelect(window, output, (uint)path.Length)
+                            : FolderPicker.TrySelectModern(window, initial, output, (uint)path.Length);
+                        if (chosen)
                         {
                             string selected = Path.Join(new string(output),
                                 Path.GetFileName(Path.TrimEndingDirectorySeparator(data.Directory)));
                             SetWizardText(window, WizardPath, selected);
                             UpdateLocationSummary(window, data, selected);
                         }
+                    }
                     return 1;
                 case AcceptId when data.Page == 3:
                     bool launch = !data.Preview && data.CanLaunch && SendDlgItemMessage(window, WizardLaunch, 0x00F0, 0, 0) == 1;
