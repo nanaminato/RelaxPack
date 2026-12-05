@@ -18,7 +18,7 @@ Run `./verify.ps1` from the RelaxPack root for full Windows acceptance. For a fo
 | Built-in locale keys and placeholders | `verify-locales.ps1` |
 | Published bundle layout and bundled CLI discovery | `verify-tools.ps1` |
 
-Start with the failed stage heading and assertion. For expected CLI failures, preserve the separate stdout, stderr, and exit-code checks. Keep each scenario's paths local to its script and pass shared inputs as parameters. The .NET lifecycle checks consume fixture files produced by the .NET examples stage. Both Windows workflows consume the default `out/acceptance/engine` and `out/acceptance/no-dotnet-vm-kit` paths.
+Start with the failed stage heading and assertion. For expected CLI failures, preserve the separate stdout, stderr, and exit-code checks. Keep each scenario's paths local to its script and pass shared inputs as parameters. The .NET lifecycle checks consume fixture files produced by the .NET examples stage. The Windows workflow consumes the default `out/acceptance/engine` and `out/acceptance/no-dotnet-vm-kit` paths.
 
 ## Publish a tools bundle
 

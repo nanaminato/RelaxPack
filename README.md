@@ -19,7 +19,7 @@ Use the language selector to choose a Studio language or **System language**. St
 
 The built-in language catalogs live in `src/RelaxPack.Localization/Locales` and `src/RelaxPack.Studio/Locales`. Each language has its own JSON file. The build embeds the catalogs, and Setup.exe carries its built-in languages without sidecar files. Run `./verify-locales.ps1` to check keys and format placeholders before publishing.
 
-The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxDesk/actions/workflows/relaxpack-windows.yml)
+The first CI bundle was downloaded and extracted to a Windows Home directory with spaces. Its CLI built the included example, and the generated setup passed silent install and uninstall. CI artifacts are retained for 14 days. [Windows tools workflow](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml)
 
 On Windows Home x64, Studio from a standalone bundle in a path with spaces opened the bundled example, detected the adjacent engine, and produced Setup.exe, a portable ZIP and a checksum manifest. The bundled CLI produced identical SHA-256 values for all three artifacts. The Studio-built installer passed silent installation and uninstall.
 
@@ -302,11 +302,9 @@ Use the same spelling and casing when multiple sources map into a shared destina
 
 Copy this whole directory, including the local build configuration and examples. Omit generated `bin`, `obj`, and `out` directories. The local Directory.Build files isolate the solution from parent build policies. The solution has no dependency on any application being packaged.
 
-To export just the tracked files from the RelaxDesk checkout, run `git archive --format=zip --output=relaxpack-source.zip HEAD:tools/RelaxPack`. Extract the ZIP at the root of the new repository. The solution, schema, examples, and acceptance scripts are at the archive root.
+The [Windows workflow](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml) tests a tracked source export on native Windows x64 and ARM64 runners. It runs installer and service acceptance and publishes matching tools bundles. RelaxDesk maintains its own role recipes and installer verification in [its packaging directory](https://github.com/nanaminato/RelaxDesk/tree/main/packaging/relaxpack).
 
-The export also includes `.github/workflows/windows.yml`. Once the directory becomes the new GitHub repository root, the workflow builds and tests the tool on native Windows x64 and ARM64 runners, runs installer and service acceptance, and publishes matching tools bundles. Both CI workflows use `verify-tools.ps1` to run a bundled example through the published CLI and Setup. RelaxDesk role recipes stay in the original repository.
-
-From a standard user PowerShell 7 session on Windows x64, run `./verify.ps1` in the copied directory. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. The harness writes test artifacts beneath that directory. With `-Authenticode`, it also uses Windows SDK SignTool and a temporary current-user signing certificate to test signed Setup inspection and silent deployment. This test does not establish a trusted publisher or use a timestamp server. Elevated SCM checks are documented separately with the Windows service example. Select licensing terms before publishing the source.
+From a standard-user PowerShell 7 session on Windows x64, run `./verify.ps1` from the repository root. It builds the solution, publishes the x64 Native AOT engine, and runs the executable installer acceptance suite. Pass `-OutputDirectory` with a fresh path for repeat runs. With `-Authenticode`, the suite uses Windows SDK SignTool and a temporary current-user signing certificate to test signed Setup inspection and silent deployment. Elevated SCM checks are documented with the Windows service example.
 
 For a focused local rerun, select one check group and use a fresh output directory.
 
