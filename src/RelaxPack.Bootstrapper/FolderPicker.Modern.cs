@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
 
 namespace RelaxPack.Bootstrapper;
 
@@ -9,22 +8,14 @@ internal static unsafe partial class FolderPicker
     {
         if (!OperatingSystem.IsWindows())
             return false;
-        const uint apartmentThreaded = 2;
-        const int changedApartment = unchecked((int)0x80010106);
-        int initialized = CoInitializeEx(0, apartmentThreaded);
-        string? selected;
-        bool available;
-        if (initialized >= 0)
-        {
-            try { (available, selected) = ShowModern(owner, initialDirectory); }
-            finally { CoUninitialize(); }
-        }
-        else if (initialized == changedApartment)
-        {
-            (available, selected) = RunInSta(owner, initialDirectory);
-        }
-        else
+        // Show the modal shell window on its owner's thread so both share its message loop.
+        if (OleInitialize(0) < 0)
             return TrySelect(owner, output, capacity);
+
+        bool available;
+        string? selected;
+        try { (available, selected) = ShowModern(owner, initialDirectory); }
+        finally { OleUninitialize(); }
 
         if (!available)
             return TrySelect(owner, output, capacity);
@@ -33,26 +24,6 @@ internal static unsafe partial class FolderPicker
         selected.AsSpan().CopyTo(new Span<char>(output, (int)capacity));
         output[selected.Length] = '\0';
         return true;
-    }
-
-    [SupportedOSPlatform("windows")]
-    private static (bool Available, string? Selected) RunInSta(nint owner, string? initialDirectory)
-    {
-        (bool Available, string? Selected) result = (false, null);
-        var worker = new Thread(() =>
-        {
-            if (CoInitializeEx(0, 2) < 0)
-                return;
-            try { result = ShowModern(owner, initialDirectory); }
-            finally { CoUninitialize(); }
-        }) { IsBackground = true };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
-        // Dispatch the owner's sent messages during the modal shell dialog.
-        // Omitting QS_POSTMESSAGE leaves installer actions queued until it closes.
-        while (!worker.Join(15))
-            PeekMessage(out _, 0, 0, 0, 0x00400000); // PM_QS_SENDMESSAGE
-        return result;
     }
 
     private static (bool Available, string? Selected) ShowModern(nint owner, string? initialDirectory)
@@ -121,16 +92,11 @@ internal static unsafe partial class FolderPicker
         public delegate* unmanaged[Stdcall]<nint, uint, out nint, int> GetDisplayName;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NativeMessage
-    {
-        public nint Window;
-        public uint Message;
-        public nint WParam, LParam;
-        public uint Time;
-        public int X, Y;
-        public uint Private;
-    }
+    [LibraryImport("ole32.dll")]
+    private static partial int OleInitialize(nint reserved);
+
+    [LibraryImport("ole32.dll")]
+    private static partial void OleUninitialize();
 
     [LibraryImport("ole32.dll")]
     private static partial int CoCreateInstance(in Guid clsid, nint outer, uint context, in Guid iid, out nint result);
@@ -138,7 +104,4 @@ internal static unsafe partial class FolderPicker
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
     private static partial int SHCreateItemFromParsingName(string path, nint binding, in Guid iid, out nint item);
 
-    [LibraryImport("user32.dll", EntryPoint = "PeekMessageW")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PeekMessage(out NativeMessage message, nint window, uint minimum, uint maximum, uint flags);
 }

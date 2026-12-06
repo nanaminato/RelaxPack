@@ -4,7 +4,8 @@ public enum InstallDestinationFailure
 {
     LocalFixedDriveRequired,
     NestedInstallation,
-    MachineDirectoryForUserPackage
+    MachineDirectoryForUserPackage,
+    MissingOwnershipReceipt
 }
 
 public sealed class InstallDestinationException(InstallDestinationFailure failure, string destination, string message)

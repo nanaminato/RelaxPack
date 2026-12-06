@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using RelaxPack.Core;
 using RelaxPack.Localization;
+using RelaxPack.Windows;
 
 namespace RelaxPack.Bootstrapper;
 
@@ -37,6 +38,10 @@ internal static unsafe partial class TextDialog
         public string SelectedLanguage = selectedLanguage ?? catalog.DefaultLanguage;
         public string Directory = directory;
         public bool[] Selected = options.Select(option => option.Selected).ToArray();
+        public bool LaunchSelected;
+        public bool LocationConflict;
+        public WizardUpgrade? Upgrade;
+        public int DisplayedUpgradePercentage = -1;
         public int Page = complete ? 3 : 0;
         public nint Icon, HeadingFont, ProductFont, FinishFont, BodyFont, SmallFont, RailFont, ButtonFont, PathFont;
         public nint BodyBrush, RailBrush, BorderBrush;
@@ -44,13 +49,14 @@ internal static unsafe partial class TextDialog
 
     public static WizardSelection? RunInstallWizard(string title, Product product, Catalog catalog, string directory,
         WizardOption[] options, long bytes, bool preview, bool canLaunch, Func<string, string> validate,
-        LanguageChoice[]? languages = null, int languageIndex = 0, Func<string, Catalog>? createCatalog = null, bool classicPicker = false)
+        LanguageChoice[]? languages = null, int languageIndex = 0, Func<string, Catalog>? createCatalog = null,
+        bool classicPicker = false, bool initialDirectoryConflict = false)
     {
         var available = languages ?? [];
         string initial = available.Length == 0 ? catalog.DefaultLanguage
             : available[Math.Clamp(languageIndex, 0, available.Length - 1)].Tag;
         var state = new WizardState(title, product, catalog, directory, options, bytes, preview, false, canLaunch, validate,
-            available, initial, createCatalog, classicPicker);
+            available, initial, createCatalog, classicPicker) { LocationConflict = initialDirectoryConflict };
         return ShowWizard(state) == AcceptId
             ? new(state.Directory, state.Options.Where((_, index) => state.Selected[index]).Select(option => option.Id).ToArray(),
                 state.SelectedLanguage)
@@ -61,6 +67,22 @@ internal static unsafe partial class TextDialog
         ShowWizard(new(title, product, catalog, directory, [], 0, false, true, canLaunch, null)) == SkipId;
 
     private static nint ShowWizard(WizardState state)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException();
+
+        var completed = new TaskCompletionSource<nint>();
+        var thread = new Thread(() =>
+        {
+            try { completed.SetResult(RunWizard(state)); }
+            catch (Exception error) { completed.SetException(error); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return completed.Task.GetAwaiter().GetResult();
+    }
+
+    private static nint RunWizard(WizardState state)
     {
         byte[] template = WizardTemplate(state);
         var handle = GCHandle.Alloc(state);
@@ -123,7 +145,7 @@ internal static unsafe partial class TextDialog
             $"{state.Catalog["wizardVersion"]} {state.Product.Version}  ·  {state.Catalog["publisher"]}: {state.Product.Publisher}");
         Item(control | noPrefix, 0, 114, 80, 300, 28, WizardTitle, text, "");
         Item(control | noPrefix, 0, 114, 112, 300, 48, WizardBody, text, "");
-        Item(control | noPrefix | 0x200, 0, 148, 181, 260, 32, WizardHint, text, "");
+        Item(control | noPrefix | 0x200, 0, 148, 177, 260, 32, WizardHint, text, "");
         Item(control | noPrefix | 0x200, 0, 128, 176, 84, 15, WizardLanguageLabel, text, "");
         Item(control | tab | dropDownList, 0, 220, 176, 180, 120, WizardLanguage, combo, "");
         Item(control | noPrefix, 0, 114, 155, 300, 18, WizardDetail, text, "");
@@ -131,7 +153,7 @@ internal static unsafe partial class TextDialog
         Item(control | noPrefix, 0, 168, 110, 246, 48, WizardFinishBody, text, "");
         Item(control | tab | 0x84, 0, 119, 133, 239, 16, WizardPath, edit, "");
         Item(control | tab | ownerDraw, 0, 368, 131, 46, WizardButtonHeight, WizardBrowse, button, state.Catalog["wizardBrowse"]);
-        Item(control | tab | 3, 0, 114, 168, 300, 18, WizardLaunch, button, state.Catalog["launchInstalled"]);
+        Item(control | tab | ownerDraw, 0, 126, 168, 276, 16, WizardLaunch, button, state.Catalog["launchInstalled"]);
         Item(control | tab | ownerDraw, 0, FooterBackLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, SkipId, button, state.Catalog["wizardBack"]);
         Item(control | tab | ownerDraw, 0, FooterNextLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, AcceptId, button, state.Catalog["wizardNext"]);
         Item(control | tab | ownerDraw, 0, FooterRightLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, DeclineId, button, state.Catalog["cancelButton"]);
@@ -236,7 +258,12 @@ internal static unsafe partial class TextDialog
         if (pointer == 0)
             return 0;
         var data = (WizardState)GCHandle.FromIntPtr(pointer).Target!;
-        if (message == 0x002B && TryDrawAction(window, lParam, wizard: true, data.Selected))
+        if (message == 0x0113 && wParam == UpgradeTimer && data.Page == 2 && data.Upgrade is { } upgrade)
+        {
+            UpdateUpgradePage(window, data, upgrade);
+            return 1;
+        }
+        if (message == 0x002B && TryDrawAction(window, lParam, data))
             return 1;
         if (message == 0x0014)
             return 1;
@@ -273,19 +300,37 @@ internal static unsafe partial class TextDialog
                     : step < data.Page ? InstallerTheme.Ink : InstallerTheme.Muted);
                 return GetStockObject(5);
             }
+            if (id == WizardDetail)
+            {
+                // This label updates in place when the target drive changes.
+                SetBkMode(wParam, 2);
+                SetBkColor(wParam, InstallerTheme.Surface);
+                SetTextColor(wParam, InstallerTheme.Muted);
+                return data.BodyBrush;
+            }
+            if (id == WizardHint)
+            {
+                SetBkMode(wParam, 2);
+                SetBkColor(wParam, InstallerTheme.Canvas);
+                SetTextColor(wParam, InstallerTheme.Ink);
+                return data.RailBrush;
+            }
             SetBkMode(wParam, 1);
             SetTextColor(wParam, id switch
             {
                 WizardTitle or WizardFinishTitle => InstallerTheme.Ink,
-                WizardBody or WizardFinishBody or WizardHint or WizardLanguageLabel => InstallerTheme.Secondary,
-                WizardDetail or WizardFooter => InstallerTheme.Muted,
+                WizardBody or WizardFinishBody or WizardLanguageLabel => InstallerTheme.Secondary,
+                WizardFooter => InstallerTheme.Muted,
                 _ => InstallerTheme.Ink
             });
             return GetStockObject(5); // NULL_BRUSH preserves the painted background.
         }
         if (message == 0x0010)
         {
-            EndDialog(window, data.Page == 3 ? AcceptId : DeclineId);
+            if (data.Page == 2 && data.Upgrade is { } running)
+                running.Cancel();
+            else
+                EndDialog(window, data.Page == 3 ? AcceptId : DeclineId);
             return 1;
         }
         if (message != 0x0111)
@@ -317,6 +362,7 @@ internal static unsafe partial class TextDialog
         }
         if (notification == 0x0300 && commandId == WizardPath && data.Page == 1) // EN_CHANGE
         {
+            ClearLocationConflict(window, data);
             UpdateLocationSummary(window, data, ReadWizardPath(window, data.Directory));
             return 0;
         }
@@ -332,6 +378,9 @@ internal static unsafe partial class TextDialog
         {
             switch ((int)wParam & 0xffff)
             {
+                case DeclineId when data.Page == 2 && data.Upgrade is { } running:
+                    running.Cancel();
+                    return 1;
                 case DeclineId:
                     EndDialog(window, DeclineId);
                     return 1;
@@ -352,13 +401,30 @@ internal static unsafe partial class TextDialog
                             string selected = Path.Join(new string(output),
                                 Path.GetFileName(Path.TrimEndingDirectorySeparator(data.Directory)));
                             SetWizardText(window, WizardPath, selected);
+                            ClearLocationConflict(window, data);
                             UpdateLocationSummary(window, data, selected);
                         }
                     }
                     return 1;
                 case AcceptId when data.Page == 3:
-                    bool launch = !data.Preview && data.CanLaunch && SendDlgItemMessage(window, WizardLaunch, 0x00F0, 0, 0) == 1;
+                    bool launch = !data.Preview && data.CanLaunch && data.LaunchSelected && data.Upgrade?.Failure is null;
                     EndDialog(window, launch ? SkipId : AcceptId);
+                    return 1;
+                case AcceptId when data.Page == 0 && data.Upgrade is { } pending:
+                    if (SetTimer(window, UpgradeTimer, 80, 0) == 0)
+                    {
+                        EndDialog(window, DeclineId);
+                        return 1;
+                    }
+                    pending.Start();
+                    data.Page = 2;
+                    RenderWizardPage(window, data);
+                    return 1;
+                case AcceptId when data.Upgrade is not null:
+                    return 1;
+                case WizardLaunch when notification == 0 && data.Page == 3 && data.CanLaunch:
+                    data.LaunchSelected = !data.LaunchSelected;
+                    InvalidateRect(GetDlgItem(window, WizardLaunch), 0, true);
                     return 1;
                 case AcceptId:
                     if (data.Page == 1)
@@ -382,6 +448,13 @@ internal static unsafe partial class TextDialog
                     return 0;
             }
         }
+        catch (InstallDestinationException error) when (error.Failure == InstallDestinationFailure.MissingOwnershipReceipt && data.Page == 1)
+        {
+            data.LocationConflict = true;
+            SetWizardText(window, WizardHint, data.Catalog["directoryMissingReceipt"]);
+            SetFocus(GetDlgItem(window, WizardPath));
+            return 1;
+        }
         catch (Exception error)
         {
             SetWizardText(window, WizardDetail, error.Message);
@@ -394,6 +467,9 @@ internal static unsafe partial class TextDialog
     {
         var catalog = state.Catalog;
         string[] labels = [catalog["wizardWelcome"], catalog["wizardLocationLabel"], catalog["wizardOptions"], catalog["wizardFinish"]];
+        bool isUpgrade = state.Upgrade is not null;
+        if (isUpgrade)
+            labels[2] = catalog["upgrade"];
         for (int index = 0; index < labels.Length; index++)
             SetWizardText(window, WizardRail + index, labels[index]);
         SetWizardText(window, SkipId, catalog["wizardBack"]);
@@ -414,25 +490,29 @@ internal static unsafe partial class TextDialog
             SendDlgItemMessage(window, WizardLanguage, 0x014E, selectedLanguage, 0); // CB_SETCURSEL
         SetWizardText(window, WizardTitle, state.Page switch
         {
-            0 => string.Format(catalog["wizardWelcomeTitle"], state.Product.Name),
+            0 => isUpgrade ? $"{catalog["upgrade"]} {state.Product.Name}"
+                : string.Format(catalog["wizardWelcomeTitle"], state.Product.Name),
             1 => catalog["wizardLocationTitle"],
             _ => labels[state.Page]
         });
         SetWizardText(window, WizardBody, state.Page switch
         {
-            0 => catalog["wizardWelcomeBody"],
+            0 => isUpgrade ? $"{catalog["installedVersion"]}: {state.Upgrade!.InstalledVersion}  →  {state.Product.Version}"
+                : catalog["wizardWelcomeBody"],
             1 => string.Format(catalog["wizardLocationBody"], state.Product.Name),
-            2 => state.Options.Length == 0 ? catalog["wizardNoOptions"] : catalog["wizardOptionsBody"],
+            2 => isUpgrade ? catalog["operationInProgress"]
+                : state.Options.Length == 0 ? catalog["wizardNoOptions"] : catalog["wizardOptionsBody"],
             _ => ""
         });
-        SetWizardText(window, WizardFinishTitle, state.Preview ? catalog["previewTitle"]
-            : string.Format(catalog["wizardFinishedTitle"], state.Product.Name));
-        SetWizardText(window, WizardFinishBody, catalog[state.Preview ? "previewComplete" : "complete"]);
+        SetWizardText(window, WizardFinishTitle, state.Upgrade?.Failure is not null ? catalog["failed"]
+            : state.Preview ? catalog["previewTitle"] : string.Format(catalog["wizardFinishedTitle"], state.Product.Name));
+        SetWizardText(window, WizardFinishBody, state.Upgrade?.Failure ?? catalog[state.Preview ? "previewComplete" : "complete"]);
         ToggleWizardControl(window, WizardTitle, state.Page != 3);
         ToggleWizardControl(window, WizardBody, state.Page != 3);
         ToggleWizardControl(window, WizardFinishTitle, state.Page == 3);
         ToggleWizardControl(window, WizardFinishBody, state.Page == 3);
-        SetWizardText(window, WizardHint, state.Page == 1 ? catalog["wizardUserScopeHint"] : "");
+        SetWizardText(window, WizardHint, state.Page == 1
+            ? catalog[state.LocationConflict ? "directoryMissingReceipt" : "wizardUserScopeHint"] : "");
         if (state.Page == 1)
             UpdateLocationSummary(window, state, state.Directory);
         else
@@ -442,19 +522,21 @@ internal static unsafe partial class TextDialog
             : $"RelaxPack  ·  {catalog["currentUser"]}");
         SetWizardText(window, AcceptId, state.Page switch
         {
+            0 when isUpgrade => catalog["upgrade"],
             2 => catalog[state.Preview ? "wizardNext" : "install"],
             3 => catalog["wizardFinish"],
             _ => catalog["wizardNext"]
         });
         ToggleWizardControl(window, WizardPath, state.Page == 1);
         ToggleWizardControl(window, WizardBrowse, state.Page == 1);
-        ToggleWizardControl(window, WizardDetail, state.Page == 1);
+        ToggleWizardControl(window, WizardDetail, state.Page == 1 || isUpgrade && state.Page == 2);
         ToggleWizardControl(window, WizardHint, state.Page == 1);
-        ToggleWizardControl(window, WizardLanguageLabel, state.Page == 0);
-        ToggleWizardControl(window, WizardLanguage, state.Page == 0);
-        ToggleWizardControl(window, WizardLaunch, state.Page == 3 && state.CanLaunch && !state.Preview);
+        ToggleWizardControl(window, WizardLanguageLabel, state.Page == 0 && !isUpgrade);
+        ToggleWizardControl(window, WizardLanguage, state.Page == 0 && !isUpgrade);
+        ToggleWizardControl(window, WizardLaunch, state.Page == 3 && state.CanLaunch && state.Upgrade?.Failure is null);
         ToggleWizardControl(window, DeclineId, state.Page != 3);
-        ToggleWizardControl(window, SkipId, state.Page is 1 or 2);
+        ToggleWizardControl(window, SkipId, !isUpgrade && state.Page is 1 or 2);
+        ToggleWizardControl(window, AcceptId, !isUpgrade || state.Page != 2);
         for (int index = 0; index < state.Options.Length; index++)
             ToggleWizardControl(window, WizardOptionBase + index, state.Page == 2);
         short acceptLeft = state.Page == 3 ? FooterRightLeft : FooterNextLeft;
@@ -465,7 +547,7 @@ internal static unsafe partial class TextDialog
         SendMessage(window, 0x0401, AcceptId, 0);
         if (moveFocus)
         {
-            SetFocus(GetDlgItem(window, state.Page == 1 ? WizardPath : AcceptId));
+            SetFocus(GetDlgItem(window, state.Page == 1 ? WizardPath : isUpgrade && state.Page == 2 ? DeclineId : AcceptId));
             if (state.Page == 1)
                 SendDlgItemMessage(window, WizardPath, 0x00B1, 0, 0); // EM_SETSEL
         }
@@ -483,6 +565,14 @@ internal static unsafe partial class TextDialog
                 return fallback;
             return new string(output, 0, (int)copied).ReplaceLineEndings("").Trim();
         }
+    }
+
+    private static void ClearLocationConflict(nint window, WizardState state)
+    {
+        if (!state.LocationConflict)
+            return;
+        state.LocationConflict = false;
+        SetWizardText(window, WizardHint, state.Catalog["wizardUserScopeHint"]);
     }
 
     private static void UpdateLocationSummary(nint window, WizardState state, string directory)

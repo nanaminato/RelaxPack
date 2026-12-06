@@ -39,7 +39,12 @@ internal static unsafe partial class TextDialog
             else if (state.Page == 1)
                 DrawLocationPage(window, context, state);
             else if (state.Page == 2)
-                DrawOptionsPage(window, context, state);
+            {
+                if (state.Upgrade is null)
+                    DrawOptionsPage(window, context, state);
+                else
+                    DrawUpgradeProgress(window, context, state.DisplayedUpgradePercentage);
+            }
             else if (state.Page == 3)
                 DrawFinishPage(window, context, state);
         }
@@ -155,6 +160,14 @@ internal static unsafe partial class TextDialog
         var card = new WizardRect(114, 132, 414, 204);
         Map(window, ref card);
         RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
+        if (state.Upgrade is not null)
+        {
+            DrawMappedText(window, context, state.Catalog["selectDirectory"], 128, 143, 402, 163,
+                state.BodyFont, InstallerTheme.Secondary, 0x00000024);
+            DrawMappedText(window, context, state.Directory, 128, 163, 402, 188,
+                state.BodyFont, InstallerTheme.Ink, 0x00004024);
+            return;
+        }
         string version = $"{state.Catalog["wizardVersion"]} {state.Product.Version}   ·   {state.Catalog["publisher"]} {state.Product.Publisher}";
         string scope = $"{state.Catalog["currentUser"]}   ·   {state.Catalog["wizardPayload"]} {state.Bytes / 1048576d:N1} MiB";
         DrawMappedText(window, context, version, 128, 138, 402, 158, state.BodyFont, InstallerTheme.Ink, 0x00000024);
@@ -165,18 +178,26 @@ internal static unsafe partial class TextDialog
     {
         var field = new WizardRect(114, 131, 362, 151);
         Map(window, ref field);
+        int dpi = (int)GetDpiForWindow(window);
         bool focused = GetFocus() == GetDlgItem(window, WizardPath);
-        RoundedPanel(context, field, InstallerTheme.Surface,
-            focused ? InstallerTheme.Accent : InstallerTheme.BorderStrong, (int)GetDpiForWindow(window));
+        nint border = CreateSolidBrush(focused ? InstallerTheme.Accent : InstallerTheme.BorderStrong);
+        FrameRect(context, in field, border);
+        DeleteObject(border);
 
         var card = new WizardRect(114, 172, 414, 214);
         Map(window, ref card);
-        RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
-        var badge = new WizardRect(124, 183, 140, 199);
+        RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
+        var badge = new WizardRect(124, 185, 140, 201);
         Map(window, ref badge);
-        CircleMapped(context, badge, InstallerTheme.AccentSoft, InstallerTheme.AccentSoft);
-        DrawMappedText(window, context, "i", 124, 183, 140, 199, state.SmallFont,
-            InstallerTheme.Accent, 0x00000025);
+        CircleMapped(context, badge, InstallerTheme.Accent, InstallerTheme.Accent);
+        var dot = new WizardRect(131, 188, 133, 190);
+        Map(window, ref dot);
+        CircleMapped(context, dot, InstallerTheme.Surface, InstallerTheme.Surface);
+        var stem = new WizardRect(132, 192, 132, 198);
+        Map(window, ref stem);
+        using var pen = new PenScope(context, InstallerTheme.Surface, 2, dpi);
+        MoveToEx(context, stem.Left, stem.Top, 0);
+        LineTo(context, stem.Right, stem.Bottom);
     }
 
     private static void DrawOptionsPage(nint window, nint context, WizardState state)
@@ -188,15 +209,37 @@ internal static unsafe partial class TextDialog
         RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
     }
 
+    private static WizardRect UpgradeTrack => new(114, 136, 414, 145);
+
+    private static void DrawUpgradeProgress(nint window, nint context, int percentage)
+    {
+        var track = UpgradeTrack;
+        Map(window, ref track);
+        int dpi = (int)GetDpiForWindow(window);
+        RoundedPanel(context, track, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
+        if (percentage <= 0)
+            return;
+        track.Right = track.Left + (track.Right - track.Left) * percentage / 100;
+        RoundedPanel(context, track, InstallerTheme.Accent, InstallerTheme.Accent, dpi);
+    }
+
     private static void DrawFinishPage(nint window, nint context, WizardState state)
     {
-        uint fill = state.Preview ? InstallerTheme.AccentSoft : InstallerTheme.SuccessSoft;
-        uint ink = state.Preview ? InstallerTheme.Accent : InstallerTheme.Success;
+        bool failed = state.Upgrade?.Failure is not null;
+        if (state.CanLaunch && !failed)
+        {
+            var card = new WizardRect(114, 158, 414, 192);
+            Map(window, ref card);
+            RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
+        }
+        bool information = state.Preview || failed;
+        uint fill = information ? InstallerTheme.AccentSoft : InstallerTheme.SuccessSoft;
+        uint ink = information ? InstallerTheme.Accent : InstallerTheme.Success;
         var circle = new WizardRect(114, 76, 154, 116);
         Map(window, ref circle);
         CircleMapped(context, circle, fill, fill);
-        if (state.Preview)
-            DrawMappedText(window, context, "i", 114, 76, 154, 116, state.HeadingFont, ink, 0x00000025);
+        if (information)
+            DrawMappedText(window, context, failed ? "!" : "i", 114, 76, 154, 116, state.HeadingFont, ink, 0x00000025);
         else
         {
             var first = new WizardRect(124, 97, 131, 104);
@@ -276,6 +319,9 @@ internal static unsafe partial class TextDialog
 
     [LibraryImport("user32.dll")]
     private static partial nint GetFocus();
+
+    [LibraryImport("user32.dll")]
+    private static partial int FrameRect(nint context, in WizardRect bounds, nint brush);
 
     [LibraryImport("msimg32.dll")]
     private static partial int GradientFill(nint context, GradientVertex* vertices, uint vertexCount,

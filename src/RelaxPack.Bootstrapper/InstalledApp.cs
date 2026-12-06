@@ -1,11 +1,39 @@
 using System.Globalization;
+using System.Runtime.Versioning;
+using System.Security;
 using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.Win32;
 using RelaxPack.Core;
+using RelaxPack.Windows;
 
 namespace RelaxPack.Bootstrapper;
 
 internal static class InstalledApp
 {
+    [SupportedOSPlatform("windows")]
+    public static string? FindUserInstallation(string productId)
+    {
+        if (MachineInstall.IsAdministrator())
+            return null;
+
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(InstalledAppRegistration.Key(productId).Replace('/', '\\'));
+            if (key?.GetValue("InstallLocation", null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string location
+                || !Path.IsPathFullyQualified(location))
+                return null;
+
+            string root = Installer.CheckUserDestination(location);
+            return Installer.ReadUserInstalledVersion(root, productId) is null ? null : root;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException or SecurityException or JsonException)
+        {
+            return null;
+        }
+    }
+
     public static RegistryString[] Prepare(Stream uninstallerImage, Manifest manifest, string root)
     {
         bool machine = manifest.Scope == "machine";

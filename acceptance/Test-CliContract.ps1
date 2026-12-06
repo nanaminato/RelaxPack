@@ -150,6 +150,18 @@ foreach ($verb in 'validate', 'plan') {
 }
 
 $plainTarget = Join-Path $output 'plain-files-installed'
+$unownedTarget = Join-Path $output 'plain-files-unowned'
+$null = New-Item -ItemType Directory -Path $plainTarget, $unownedTarget
+$unownedFile = Join-Path $unownedTarget 'hello.cmd'
+[IO.File]::WriteAllText($unownedFile, 'Preserve this existing file.')
+$unownedHash = (Get-FileHash -LiteralPath $unownedFile).Hash
+$unownedError = Join-Path $output 'plain-files-unowned.stderr'
+& $plainSetup --silent --language en-US --directory $unownedTarget 2> $unownedError | Out-Host
+if ($LASTEXITCODE -ne 4 -or (Get-FileHash -LiteralPath $unownedFile).Hash -ne $unownedHash -or
+    @(Get-ChildItem -LiteralPath $unownedTarget -Force).Count -ne 1 -or
+    !(Select-String -LiteralPath $unownedError -SimpleMatch 'Choose another folder.' -Quiet)) {
+    throw 'Setup did not reject and preserve the nonempty directory without a receipt.'
+}
 & $plainSetup --silent --directory $plainTarget | Out-Host
 if ($LASTEXITCODE) { throw 'Plain-files setup failed.' }
 $plainCommand = Join-Path $plainTarget 'hello.cmd'
@@ -163,4 +175,4 @@ if ($LASTEXITCODE -or $greeting -cne 'Hello from a plain Windows program.') {
 }
 & $plainSetup --silent --directory $plainTarget --uninstall | Out-Host
 if ($LASTEXITCODE -or (Test-Path -LiteralPath $plainTarget)) { throw 'Plain-files uninstall failed.' }
-Write-Output 'PASS: install, run and uninstall the plain Windows files example.'
+Write-Output 'PASS: reject a nonempty directory without a receipt, and install, run and uninstall in a precreated empty directory.'

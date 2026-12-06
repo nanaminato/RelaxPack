@@ -4,7 +4,7 @@ namespace RelaxPack.Bootstrapper;
 
 internal static unsafe partial class TextDialog
 {
-    private static bool TryDrawAction(nint dialog, nint notification, bool wizard = false, bool[]? options = null)
+    private static bool TryDrawAction(nint dialog, nint notification, WizardState? wizard = null)
     {
         if (notification == 0)
             return false;
@@ -13,10 +13,12 @@ internal static unsafe partial class TextDialog
         const uint buttonControl = 4;
         if (draw->Type != buttonControl)
             return false;
-        if (wizard && options is not null && draw->Id >= WizardOptionBase &&
-            draw->Id < WizardOptionBase + (uint)options.Length)
-            return TryDrawOption(dialog, draw, options[(int)(draw->Id - WizardOptionBase)]);
-        if (draw->Id is not (AcceptId or DeclineId or SkipId) && !(wizard && draw->Id == WizardBrowse))
+        if (wizard is not null && draw->Id == WizardLaunch)
+            return TryDrawOption(dialog, draw, wizard.LaunchSelected);
+        if (wizard is not null && draw->Id >= WizardOptionBase &&
+            draw->Id < WizardOptionBase + (uint)wizard.Selected.Length)
+            return TryDrawOption(dialog, draw, wizard.Selected[(int)(draw->Id - WizardOptionBase)]);
+        if (draw->Id is not (AcceptId or DeclineId or SkipId) && !(wizard is not null && draw->Id == WizardBrowse))
             return false;
 
         var contrast = new ContrastSettings { Size = (uint)sizeof(ContrastSettings) };
@@ -29,7 +31,6 @@ internal static unsafe partial class TextDialog
         bool subdued = draw->Id == DeclineId;
         bool pressed = (draw->State & selected) != 0;
         bool hovered = (draw->State & hot) != 0;
-        _ = wizard;
         uint fill = primary
             ? pressed ? InstallerTheme.AccentPressed : hovered ? InstallerTheme.AccentHover : InstallerTheme.Accent
             : pressed ? InstallerTheme.AccentSoft : hovered ? InstallerTheme.Canvas : InstallerTheme.Surface;

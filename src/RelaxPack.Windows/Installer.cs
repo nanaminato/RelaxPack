@@ -194,7 +194,8 @@ public static class Installer
         }
         Recover(root, backup, manifest.Product.Id, operation == "repair", shortcuts, registry, services, driverStore, log);
 
-        var old = ReadInstallation(root, manifest.Product.Id, allowMissing: operation == "repair");
+        bool allowEmptyRoot = !machine && operation == "install";
+        var old = ReadInstallation(root, manifest.Product.Id, allowMissing: operation == "repair", allowEmpty: allowEmptyRoot);
         if (old is null && operation != "install")
             throw new IOException("The product is not installed at this location.");
         if (old is not null && operation == "repair" && old.Product.Version != manifest.Product.Version)
@@ -348,8 +349,16 @@ public static class Installer
             beginCommit?.Invoke();
             if (old is not null)
                 MoveForCommit(root, backup, manifest.Product.Id, operation == "repair", "backup", log);
+            bool removedEmptyRoot = false;
             try
             {
+                if (allowEmptyRoot && old is null && Directory.Exists(root))
+                {
+                    Paths.NoLinks(root);
+                    // The nonrecursive delete also rejects files added after the initial check.
+                    Directory.Delete(root, recursive: false);
+                    removedEmptyRoot = true;
+                }
                 MoveForCommit(staging, root, manifest.Product.Id, false, "publish", log);
             }
             catch (Exception publishError) when (old is not null)
@@ -363,6 +372,12 @@ public static class Installer
                         + $"The backup could not be restored: {restoreError.Message} Preserve the transaction directories and retry.",
                         new AggregateException(publishError, restoreError));
                 }
+                throw;
+            }
+            catch when (removedEmptyRoot)
+            {
+                if (!Path.Exists(root))
+                    Directory.CreateDirectory(root);
                 throw;
             }
             try
@@ -383,6 +398,8 @@ public static class Installer
                     MoveForCommit(root, staging, manifest.Product.Id, false, "rollback", log);
                     if (old is not null)
                         MoveForCommit(backup, root, manifest.Product.Id, operation == "repair", "restore", log);
+                    else if (removedEmptyRoot && !Path.Exists(root))
+                        Directory.CreateDirectory(root);
                     RemoveBackup(staging, manifest.Product.Id);
                     log("Restored installation state after a Windows integration failure.");
                 }
@@ -551,20 +568,32 @@ public static class Installer
         Directory.Delete(backup);
     }
 
-    public static string? ReadInstalledVersion(string root, string productId)
+    public static string? ReadInstalledVersion(string root, string productId, bool allowEmpty = false)
     {
         Paths.NoLinks(root);
-        return ReadReceipt(root, productId)?.Product.Version;
+        return ReadReceipt(root, productId, allowEmpty)?.Product.Version;
     }
 
-    private static Manifest? ReadReceipt(string root, string id)
+    public static string? ReadUserInstalledVersion(string root, string productId)
+    {
+        Paths.NoLinks(root);
+        var receipt = ReadReceipt(root, productId);
+        return receipt is { Scope: null or "user", DriverValidationOnly: false } ? receipt.Product.Version : null;
+    }
+
+    private static Manifest? ReadReceipt(string root, string id, bool allowEmpty = false)
     {
         if (!Directory.Exists(root))
             return null;
         string path = Path.Combine(root, Paths.ReceiptName);
         Paths.NoLinks(path);
         if (!File.Exists(path))
-            throw new IOException("Installation directory has no RelaxPack ownership receipt. Choose an unused directory.");
+        {
+            if (allowEmpty && !Directory.EnumerateFileSystemEntries(root).Any())
+                return null;
+            throw new InstallDestinationException(InstallDestinationFailure.MissingOwnershipReceipt, root,
+                "Installation directory has no RelaxPack ownership receipt. Choose an unused directory.");
+        }
         Manifest receipt;
         using (var input = File.OpenRead(path))
         {
@@ -579,9 +608,9 @@ public static class Installer
         return receipt;
     }
 
-    private static Manifest? ReadInstallation(string root, string id, bool allowMissing)
+    private static Manifest? ReadInstallation(string root, string id, bool allowMissing, bool allowEmpty = false)
     {
-        var receipt = ReadReceipt(root, id);
+        var receipt = ReadReceipt(root, id, allowEmpty);
         if (receipt is null)
             return null;
         InstallerCatalog.Validate(receipt.InstallerCatalogs);

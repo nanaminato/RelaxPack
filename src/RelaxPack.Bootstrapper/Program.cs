@@ -218,6 +218,11 @@ try
         }
     }
     bool canChooseDirectory = showDialogs && !machine && operation == "install" && directory is null;
+    if (canChooseDirectory && !preview && OperatingSystem.IsWindows())
+    {
+        directory = InstalledApp.FindUserInstallation(manifest.Product.Id);
+        canChooseDirectory = directory is null;
+    }
     if (directory is null)
     {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -246,9 +251,19 @@ try
         }
     }
     bool usedInstallWizard = false;
+    string? wizardUpgradeFrom = null;
+    bool initialDirectoryConflict = false;
+    string? initialVersion = null;
+    if (canChooseDirectory && !preview)
+    {
+        try { initialVersion = Installer.ReadInstalledVersion(directory, manifest.Product.Id, allowEmpty: true); }
+        catch (InstallDestinationException error) when (error.Failure == InstallDestinationFailure.MissingOwnershipReceipt)
+        {
+            initialDirectoryConflict = true;
+        }
+    }
     var wizardComponents = manifest.Components ?? [];
-    if (canChooseDirectory && wizardComponents.Length <= 5 &&
-        (preview || Installer.ReadInstalledVersion(directory, manifest.Product.Id) is null))
+    if (canChooseDirectory && wizardComponents.Length <= 5 && initialVersion is null)
     {
         var selected = ComponentSelection.Resolve(wizardComponents, components);
         var options = components is null
@@ -266,8 +281,12 @@ try
             {
                 if (!Path.IsPathFullyQualified(candidate))
                     throw new IOException(catalog["requireAbsoluteDirectory"]);
-                return Installer.CheckUserDestination(candidate);
-            }, languageChoices, Math.Max(languageIndex, 0), BuildCatalog, classicPicker: manifest.FolderPicker == "classic");
+                string checkedDirectory = Installer.CheckUserDestination(candidate);
+                if (!preview)
+                    Installer.ReadInstalledVersion(checkedDirectory, manifest.Product.Id, allowEmpty: true);
+                return checkedDirectory;
+            }, languageChoices, Math.Max(languageIndex, 0), BuildCatalog, classicPicker: manifest.FolderPicker == "classic",
+            initialDirectoryConflict: initialDirectoryConflict);
         if (result is null)
             return 5;
         if (preview)
@@ -281,7 +300,7 @@ try
         dialogTitle = branding?.Title ?? manifest.Product.Name;
         directory = result.Directory;
         canChooseDirectory = false;
-        usedInstallWizard = Installer.ReadInstalledVersion(directory, manifest.Product.Id) is null;
+        usedInstallWizard = Installer.ReadInstalledVersion(directory, manifest.Product.Id, allowEmpty: true) is null;
         if (usedInstallWizard)
             components ??= result.Components;
     }
@@ -306,6 +325,8 @@ try
                 try
                 {
                     directory = Installer.CheckUserDestination(selected);
+                    if (!preview)
+                        Installer.ReadInstalledVersion(directory, manifest.Product.Id, allowEmpty: true);
                     break;
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
@@ -315,7 +336,8 @@ try
                 }
             }
         }
-        string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id);
+        string? currentVersion = preview ? null : Installer.ReadInstalledVersion(directory, manifest.Product.Id,
+            allowEmpty: !machine && operation == "install");
         string operationLabel = catalog[preview ? "previewHeading" : operation];
         bool offerMaintenance = false;
         if (operation == "install" && currentVersion is not null)
@@ -325,6 +347,8 @@ try
                 throw new InvalidDataException(catalog["downgradeBlocked"]);
             operationLabel = catalog[versionOrder < 0 ? "upgrade" : "reinstall"];
             offerMaintenance = versionOrder == 0 && components is null;
+            if (versionOrder < 0 && !machine && (allowActions || manifest.Actions is not { Length: > 0 }))
+                wizardUpgradeFrom = currentVersion;
         }
         string shownVersion = operation == "uninstall" ? currentVersion ?? manifest.Product.Version : manifest.Product.Version;
         string summary = $"{manifest.Product.Name} {shownVersion}\n{catalog["publisher"]}: {manifest.Product.Publisher}"
@@ -342,7 +366,7 @@ try
                 return 5;
             operation = selectedOperation;
         }
-        else if (!TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
+        else if (wizardUpgradeFrom is null && !TextDialog.ConfirmOperation(dialogTitle, summary, operationLabel, confirmLabel, catalog["cancelButton"]))
             return 5;
     }
     else if (!silent && !showDialogs)
@@ -419,38 +443,62 @@ try
                 throw new InvalidDataException($"{catalog["runtimeRequired"]}\n{string.Join('\n', missing)}\nhttps://dotnet.microsoft.com/download/dotnet");
         }
         InstallerProgress? progress = null;
+        bool canLaunch = showDialogs && operation == "install" && manifest.LaunchAfterInstall is not null &&
+            OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator();
+        bool launchFromUpgrade = false;
         try
         {
             InstallerProgress OpenProgress(int count) => new(dialogTitle, catalog["operationInProgress"], catalog["cancelInProgress"], count);
-            if (showDialogs && operation == "uninstall")
-                progress = OpenProgress(0);
-            Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,
-                checkCancellation: showDialogs ? () => progress?.PollCancellation() : null,
-                beginCommit: showDialogs ? () => progress?.StopForCommit() : null, requestedComponents: components,
-                reportTotal: showDialogs ? total => progress = OpenProgress(total) : null,
-                chooseComponent: showDialogs ? ChooseOptionalComponent : null,
-                authorizeActions: actions =>
-                {
-                    if (allowActions)
-                        return true;
-                    if (silent)
+            void Apply(TextDialog.WizardUpgrade? upgrade)
+            {
+                if (showDialogs && operation == "uninstall")
+                    progress = OpenProgress(0);
+                Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,
+                    checkCancellation: showDialogs && upgrade is null ? () => progress?.PollCancellation() : null,
+                    beginCommit: upgrade is not null ? upgrade.BeginCommit : showDialogs ? () => progress?.StopForCommit() : null,
+                    requestedComponents: components,
+                    reportTotal: showDialogs && upgrade is null ? total => progress = OpenProgress(total) : null,
+                    chooseComponent: showDialogs && upgrade is null ? ChooseOptionalComponent : null,
+                    authorizeActions: actions =>
                     {
-                        WriteLog(catalog["actionsSilent"]);
-                        Console.Error.WriteLine(catalog["actionsSilent"]);
-                        return false;
-                    }
-                    string summary = string.Join(Environment.NewLine, actions.Select(action => $"{action.Phase}: {action.Executable}"));
-                    string prompt = $"{catalog["confirmActions"]}\n\n{summary}";
-                    if (showDialogs)
-                        return TextDialog.ConfirmOperation(dialogTitle, summary, catalog["confirmActions"],
-                            catalog["allowActionsButton"], catalog["cancelButton"]);
-                    Console.WriteLine(prompt);
-                    Console.Write(catalog["confirm"] + " ");
-                    return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
-                }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
-                    ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
-                    : null, reportBytes: showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null,
-                verifyRuntime: VerifyRuntime);
+                        if (allowActions)
+                            return true;
+                        if (silent)
+                        {
+                            WriteLog(catalog["actionsSilent"]);
+                            Console.Error.WriteLine(catalog["actionsSilent"]);
+                            return false;
+                        }
+                        string summary = string.Join(Environment.NewLine, actions.Select(action => $"{action.Phase}: {action.Executable}"));
+                        string prompt = $"{catalog["confirmActions"]}\n\n{summary}";
+                        if (showDialogs)
+                            return TextDialog.ConfirmOperation(dialogTitle, summary, catalog["confirmActions"],
+                                catalog["allowActionsButton"], catalog["cancelButton"]);
+                        Console.WriteLine(prompt);
+                        Console.Write(catalog["confirm"] + " ");
+                        return string.Equals(Console.ReadLine(), "y", StringComparison.OrdinalIgnoreCase);
+                    }, registerInstalledApp: operation != "uninstall" && (registerApp || manifest.RegisterInstalledApp)
+                        ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
+                        : null, reportBytes: upgrade is not null ? upgrade.ReportBytes
+                            : showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null,
+                    verifyRuntime: VerifyRuntime);
+            }
+
+            if (wizardUpgradeFrom is null)
+                Apply(null);
+            else
+            {
+                var upgrade = new TextDialog.WizardUpgrade(wizardUpgradeFrom, cancellation, Apply, error => DescribeError(catalog, error));
+                try
+                {
+                    launchFromUpgrade = TextDialog.RunUpgradeWizard(dialogTitle, manifest.Product, catalog, directory, canLaunch, upgrade);
+                }
+                catch
+                {
+                    showDialogs = false;
+                    throw;
+                }
+            }
         }
         finally
         {
@@ -459,9 +507,7 @@ try
         Log(catalog["complete"]);
         if (showDialogs)
         {
-            bool canLaunch = operation == "install" && manifest.LaunchAfterInstall is not null &&
-                OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator();
-            bool launch = usedInstallWizard
+            bool launch = wizardUpgradeFrom is not null ? launchFromUpgrade : usedInstallWizard
                 ? TextDialog.FinishInstallWizard(dialogTitle, manifest.Product, catalog, directory, canLaunch)
                 : canLaunch && TextDialog.OfferLaunch(dialogTitle, manifest.Product.Name, catalog["complete"],
                     catalog["launchInstalled"], catalog["closeButton"]);
@@ -478,7 +524,7 @@ try
                         ShowResult(dialogTitle, catalog, "launchFailed", error.Message);
                     }
             }
-            else if (!usedInstallWizard && !canLaunch)
+            else if (wizardUpgradeFrom is null && !usedInstallWizard && !canLaunch)
                 ShowResult(dialogTitle, catalog, operation, catalog["complete"]);
         }
         WriteLog("RESULT SUCCESS exitCode=0");
@@ -566,6 +612,7 @@ static string DescribeError(Catalog catalog, Exception error) =>
             + $"{catalog["requiredDiskBytes"]}: {space.RequiredBytes}\n{catalog["availableDiskBytes"]}: {space.AvailableBytes}",
         InstallDestinationException destination => (destination.Failure switch
         {
+            InstallDestinationFailure.MissingOwnershipReceipt => catalog["directoryMissingReceipt"],
             InstallDestinationFailure.LocalFixedDriveRequired => catalog["destinationOnLocalDrive"],
             InstallDestinationFailure.NestedInstallation => catalog["destinationOutsideInstallation"],
             InstallDestinationFailure.MachineDirectoryForUserPackage => catalog["destinationOutsideMachineScope"],
