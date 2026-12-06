@@ -142,7 +142,7 @@ Setup 支持 `--silent`、`--gui`、`--directory PATH`、`--repair`、`--uninsta
 
 Setup 必须能打开指定的新日志文件才开始部署。日志中的 `RESULT SUCCESS`、`RESULT FAILED` 或 `RESULT CANCELLED` 及退出码与界面语言无关。故障记录包含异常类型、HRESULT 和诊断。早退或进程中断可能缺少结果行，自动化应同时读取进程退出码。若日志在运行期间无法继续写入，Setup 会在 stderr 提示一次并继续事务。
 
-打包时可在项目 JSON 中设置 `"folderPicker": "classic"`，或给 `relaxpack compile` 加 `--folder-picker classic`。默认是 `modern`，使用 Windows 大窗口。命令行参数优先于项目设置。安装向导只显示一个「浏览…」按钮。
+打包时可在项目 JSON 中设置 `"folderPicker": "classic"`，或给 `relaxpack compile` 加 `--folder-picker classic`。默认是 `modern`，使用 Windows 大窗口。命令行参数优先于项目设置。安装向导只显示一个「浏览…」按钮。 显式设置文件夹选择器需要 Bootstrapper 0.1.10 或更高版本。
 
 Studio 的 **安装程序消息** 对应 `installerCatalogs`，可按语言和消息键嵌入自定义文案。以下配置添加法语完成消息。
 
@@ -158,7 +158,7 @@ Setup 按完整语言标签、上级标签和匹配的内置语言查找消息�
 
 ## 项目格式
 
-[JSON Schema](relaxpack.schema.json) 描述格式版本 1。运行 `relaxpack schema` 可查看 CLI 内嵌的副本。源路径相对于项目文件，目标路径相对于安装根目录，统一使用正斜杠。省略目标表示安装根目录。空的或省略的包含列表匹配所有文件，排除规则优先。`*` 匹配同一路径段，`?` 匹配一个字符，`**` 可跨目录，匹配不区分大小写。编译会报告目标冲突和重解析点，并省略空目录。共享目标目录的映射应使用一致的大小写，避免便携 ZIP 解压出两个不同目录。
+[JSON Schema](relaxpack.schema.json) 描述格式版本 1。运行 `relaxpack schema` 可查看 CLI 内嵌的副本。源路径相对于项目文件，目标路径相对于安装根目录，统一使用正斜杠。省略目标表示安装根目录。空的或省略的包含列表匹配所有文件，排除规则优先。`*` 匹配同一路径段，`?` 匹配一个字符，`**` 可跨目录，匹配不区分大小写。编译会报告目标冲突和重解析点，并省略空目录。共享目标目录的映射应使用一致的大小写，避免便携 ZIP 解压出两个不同目录。 发布前运行 `relaxpack validate PROJECT` 检查跨字段引用、路径和其他语义约束。
 
 | 字段 | 用法 |
 | --- | --- |

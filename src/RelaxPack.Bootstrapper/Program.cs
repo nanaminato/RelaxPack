@@ -14,7 +14,7 @@ try
 {
     if (args is ["--version"])
     {
-        Console.WriteLine("RelaxPack Bootstrapper 0.1.10");
+        Console.WriteLine($"RelaxPack Bootstrapper {typeof(Program).Assembly.GetName().Version!.ToString(3)}");
         return 0;
     }
 

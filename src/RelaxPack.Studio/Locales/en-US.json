@@ -203,7 +203,7 @@
   "StudioPlan.administrator-token-via-uac-or-pre-elevated-silent-process": "Use UAC or start silent setup with administrator rights",
   "StudioPlan.interactive-consent-or-silent-accept-license-option": "Ask for acceptance or require --accept-license in silent mode",
   "StudioPlan.cancel-before-transaction": "Cancel before starting the transaction",
-  "StudioPlan.read-system-dotnet-directories": "Read .NET runtime locations",
+  "StudioPlan.read-dotnet-runtime-directories": "Read .NET runtime locations",
   "StudioPlan.abort-before-file-commit": "Stop before committing files",
   "StudioPlan.write-current-user-shell-folders": "Write to the current user's shortcut folders",
   "StudioPlan.write-current-user-software-registry": "Write to the current user's Software registry keys",

@@ -47,7 +47,10 @@ internal static unsafe partial class TextDialog
         _ => throw new OperationCanceledException()
     };
 
-    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline, string browse, bool classicPicker)
+    public static string? ChooseDirectory(string title, string path, string heading, string accept, string decline, string browse, bool classicPicker) =>
+        RunDialogOnSta(() => ShowDirectory(title, path, heading, accept, decline, browse, classicPicker));
+
+    private static string? ShowDirectory(string title, string path, string heading, string accept, string decline, string browse, bool classicPicker)
     {
         var edited = new char[32768];
         return Show(title, path, heading, accept, decline, edited, skip: browse, classicPicker: classicPicker) == AcceptId

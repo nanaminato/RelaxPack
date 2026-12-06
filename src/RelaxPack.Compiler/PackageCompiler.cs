@@ -296,12 +296,18 @@ public static class PackageCompiler
                 requiredEngine = (Type: "Deduplicated solid Brotli", Version: new Version(0, 1, 10));
             else if (format == Bundle.SolidFormat)
                 requiredEngine = (Type: "Solid Brotli", Version: new Version(0, 1, 9));
+            string requiredField = format == 1 ? "$.registry" : "$.compression";
+            if (project.FolderPicker is not null && format != Bundle.DeduplicatedSolidFormat)
+            {
+                requiredEngine = (Type: "Folder picker selection", Version: new Version(0, 1, 10));
+                requiredField = "$.folderPicker";
+            }
             if (requiredEngine.Version is { } minimumVersion)
             {
                 FileVersionInfo info = FileVersionInfo.GetVersionInfo(setupPath);
                 var version = new Version(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart);
                 if (info.ProductName != "RelaxPack.Bootstrapper" || version < minimumVersion)
-                    throw ProjectValidation.Error(format == 1 ? "$.registry" : "$.compression", $"{requiredEngine.Type} requires RelaxPack Bootstrapper {minimumVersion} or later. Publish a current engine and retry the build.");
+                    throw ProjectValidation.Error(requiredField, $"{requiredEngine.Type} requires RelaxPack Bootstrapper {minimumVersion} or later. Publish a current engine and retry the build.");
             }
             string payload = Path.Combine(staging, "payload.tmp");
             Manifest manifest;

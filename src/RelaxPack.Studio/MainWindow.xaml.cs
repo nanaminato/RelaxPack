@@ -24,6 +24,7 @@ public partial class MainWindow : Window
     private string? savedJson;
     private string? savedForm;
     private bool previewInProgress;
+    private string? folderPicker;
     private (string Project, string Requested, string Actual)? latestBuildOutput;
     private readonly RecentProjects? recent;
     private readonly StudioPreferences? preferences;
@@ -144,6 +145,7 @@ public partial class MainWindow : Window
 
     private void LoadForm(Project project)
     {
+        folderPicker = project.FolderPicker;
         installerMessages.Clear();
         foreach (var entry in project.InstallerCatalogs ?? [])
             foreach (var (key, message) in entry.Messages)
@@ -298,7 +300,8 @@ public partial class MainWindow : Window
             drivers.Count == 0 ? null : drivers.Select(row => new InstallDriver(
                 row.Id.Trim(), row.Inf.Trim(), row.Catalog.Trim(), row.Architecture.Trim(), row.Mode.Trim(),
                 ParseGlobs(row.Members) ?? [], string.IsNullOrWhiteSpace(row.HardwareId) ? null : row.HardwareId.Trim(),
-                string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray());
+                string.IsNullOrWhiteSpace(row.Component) ? null : row.Component.Trim())).ToArray(),
+            FolderPicker: folderPicker);
     }
 
     private InstallerCatalog[]? ReadInstallerCatalogs()

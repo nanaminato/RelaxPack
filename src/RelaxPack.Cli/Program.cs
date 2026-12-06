@@ -46,7 +46,7 @@ try
         case "help" or "--help" or "-h" when args.Length <= 1:
             return WriteHelp(null);
         case "version" when args.Length == 1:
-            return Report(new("OK", "0.1.0"));
+            return Report(new("OK", typeof(Program).Assembly.GetName().Version!.ToString(3)));
         case "schema" when args.Length == 1:
         {
             using var stream = typeof(Program).Assembly.GetManifestResourceStream("relaxpack.schema.json")
@@ -165,7 +165,6 @@ try
                 new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true }));
             return 0;
         case "publish" or "init-dotnet":
-        case "inspect" when args is [_, "--trusted", ..]:
             return Report(new("USAGE", "Build the application separately. Use init PROJECT DIRECTORY [--entry EXE] to package its output."), 2);
         case "capabilities" when args.Length == 1:
             Console.WriteLine(JsonSerializer.Serialize(new
@@ -239,6 +238,15 @@ try
         default:
             return Report(new("USAGE", catalog["cliUsage"]), 2);
     }
+}
+catch (Exception error) when (args is ["inspect", "--package", ..]
+    && error is InvalidDataException or JsonException)
+{
+    return Report(new("INVALID_PACKAGE", error.Message), 3);
+}
+catch (InvalidDataException error) when (args is ["inspect", "--deployment" or "--runtime-requirements", ..])
+{
+    return Report(new("INVALID_DATA", error.Message), 3);
 }
 catch (JsonException error)
 {

@@ -203,7 +203,7 @@
   "StudioPlan.administrator-token-via-uac-or-pre-elevated-silent-process": "使用 UAC 或从已提权进程运行静默安装",
   "StudioPlan.interactive-consent-or-silent-accept-license-option": "请求同意，静默模式需指定 --accept-license",
   "StudioPlan.cancel-before-transaction": "在事务开始前取消",
-  "StudioPlan.read-system-dotnet-directories": "读取 .NET 运行时位置",
+  "StudioPlan.read-dotnet-runtime-directories": "读取 .NET 运行时位置",
   "StudioPlan.abort-before-file-commit": "在提交文件前停止",
   "StudioPlan.write-current-user-shell-folders": "写入当前用户的快捷方式目录",
   "StudioPlan.write-current-user-software-registry": "写入当前用户的 Software 注册表项",

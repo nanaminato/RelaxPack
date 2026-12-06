@@ -16,6 +16,30 @@ if ($LASTEXITCODE -or $help -notmatch 'RelaxPack コマンド' -or
     $help -notmatch '(?m)^  plan --deployment ' -or $help -match '(?m)^  compile ') {
     throw 'CLI command help must show only the localized plan topic.'
 }
+$cliVersion = & dotnet $cli version | ConvertFrom-Json
+$versionInfo = [Diagnostics.FileVersionInfo]::GetVersionInfo($cli)
+$expectedVersion = "$($versionInfo.FileMajorPart).$($versionInfo.FileMinorPart).$($versionInfo.FileBuildPart)"
+if ($LASTEXITCODE -or $cliVersion.code -cne 'OK' -or $cliVersion.message -cne $expectedVersion) {
+    throw 'CLI version must match its build version.'
+}
+
+$invalidExecutable = Join-Path $output 'invalid-executable.exe'
+[IO.File]::WriteAllBytes($invalidExecutable, [byte[]]::new(0))
+$inspectionError = Join-Path $output 'invalid-executable.stderr.json'
+foreach ($scenario in @(
+    @{ Option = '--package'; Code = 'INVALID_PACKAGE' },
+    @{ Option = '--deployment'; Code = 'INVALID_DATA' }
+)) {
+    $unexpectedOutput = & dotnet $cli inspect $scenario.Option $invalidExecutable 2> $inspectionError
+    if ($LASTEXITCODE -ne 3 -or $unexpectedOutput) {
+        throw "Malformed executable produced an unexpected exit or stdout for $($scenario.Option)."
+    }
+    $diagnostic = Get-Content -LiteralPath $inspectionError -Raw | ConvertFrom-Json
+    if ($diagnostic.code -cne $scenario.Code) {
+        throw "Malformed executable produced an unexpected diagnostic for $($scenario.Option)."
+    }
+}
+
 $invalidProject = Join-Path $output 'invalid-project.json'
 $diagnosticFile = Join-Path $output 'invalid-project.stderr.json'
 Set-Content -LiteralPath $invalidProject -Encoding utf8 -Value @('{', '  "schemaVersion": "一"', '}')
@@ -91,7 +115,7 @@ foreach ($scenario in @(
         throw "CLI did not report the expected field path: $($scenario.Path)"
     }
 }
-$report = & dotnet $cli compile $example $engine (Join-Path $output 'cli-example')
+$report = & dotnet $cli compile $example $engine (Join-Path $output 'cli-example') --folder-picker classic
 if ($LASTEXITCODE) { throw "CLI example compile failed ($LASTEXITCODE)." }
 $compiled = $report | ConvertFrom-Json
 if ($compiled.code -cne 'OK' -or $compiled.artifacts.Count -ne 3 -or $compiled.artifactDetails.Count -ne 3) {
@@ -111,6 +135,9 @@ $expectedDigest = (Get-FileHash -LiteralPath $plainSetup).Hash
 $inspection = & dotnet $cli inspect --package $plainSetup --sha256 $expectedDigest | ConvertFrom-Json
 if ($LASTEXITCODE -or $inspection.sha256 -cne $expectedDigest.ToLowerInvariant()) {
     throw 'CLI did not verify the expected package digest.'
+}
+if ($inspection.manifest.folderPicker -cne 'classic') {
+    throw 'CLI did not embed the requested folder picker.'
 }
 $unexpectedOutput = & dotnet $cli --language ja-JP inspect --package $plainSetup --sha256 ('0' * 64) 2> $diagnosticFile
 $diagnostic = Get-Content -LiteralPath $diagnosticFile -Raw | ConvertFrom-Json

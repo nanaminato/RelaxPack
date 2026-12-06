@@ -66,15 +66,17 @@ internal static unsafe partial class TextDialog
     public static bool FinishInstallWizard(string title, Product product, Catalog catalog, string directory, bool canLaunch) =>
         ShowWizard(new(title, product, catalog, directory, [], 0, false, true, canLaunch, null)) == SkipId;
 
-    private static nint ShowWizard(WizardState state)
+    private static nint ShowWizard(WizardState state) => RunDialogOnSta(() => RunWizard(state));
+
+    private static T RunDialogOnSta<T>(Func<T> show)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException();
 
-        var completed = new TaskCompletionSource<nint>();
+        var completed = new TaskCompletionSource<T>();
         var thread = new Thread(() =>
         {
-            try { completed.SetResult(RunWizard(state)); }
+            try { completed.SetResult(show()); }
             catch (Exception error) { completed.SetException(error); }
         });
         thread.SetApartmentState(ApartmentState.STA);
@@ -491,7 +493,7 @@ internal static unsafe partial class TextDialog
         SetWizardText(window, WizardTitle, state.Page switch
         {
             0 => isUpgrade ? $"{catalog["upgrade"]} {state.Product.Name}"
-                : string.Format(catalog["wizardWelcomeTitle"], state.Product.Name),
+                : catalog.Format("wizardWelcomeTitle", state.Product.Name),
             1 => catalog["wizardLocationTitle"],
             _ => labels[state.Page]
         });
@@ -499,13 +501,13 @@ internal static unsafe partial class TextDialog
         {
             0 => isUpgrade ? $"{catalog["installedVersion"]}: {state.Upgrade!.InstalledVersion}  →  {state.Product.Version}"
                 : catalog["wizardWelcomeBody"],
-            1 => string.Format(catalog["wizardLocationBody"], state.Product.Name),
+            1 => catalog.Format("wizardLocationBody", state.Product.Name),
             2 => isUpgrade ? catalog["operationInProgress"]
                 : state.Options.Length == 0 ? catalog["wizardNoOptions"] : catalog["wizardOptionsBody"],
             _ => ""
         });
         SetWizardText(window, WizardFinishTitle, state.Upgrade?.Failure is not null ? catalog["failed"]
-            : state.Preview ? catalog["previewTitle"] : string.Format(catalog["wizardFinishedTitle"], state.Product.Name));
+            : state.Preview ? catalog["previewTitle"] : catalog.Format("wizardFinishedTitle", state.Product.Name));
         SetWizardText(window, WizardFinishBody, state.Upgrade?.Failure ?? catalog[state.Preview ? "previewComplete" : "complete"]);
         ToggleWizardControl(window, WizardTitle, state.Page != 3);
         ToggleWizardControl(window, WizardBody, state.Page != 3);

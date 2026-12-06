@@ -203,7 +203,7 @@
   "StudioPlan.administrator-token-via-uac-or-pre-elevated-silent-process": "UAC を使用するか、管理者権限でサイレントセットアップを起動",
   "StudioPlan.interactive-consent-or-silent-accept-license-option": "対話で同意を求めるか、サイレントモードで --accept-license が必要",
   "StudioPlan.cancel-before-transaction": "処理を開始する前にキャンセル",
-  "StudioPlan.read-system-dotnet-directories": ".NET ランタイムの場所を読み取り",
+  "StudioPlan.read-dotnet-runtime-directories": ".NET ランタイムの場所を読み取り",
   "StudioPlan.abort-before-file-commit": "ファイルを確定する前に停止",
   "StudioPlan.write-current-user-shell-folders": "現在のユーザーのショートカットフォルダーに書き込み",
   "StudioPlan.write-current-user-software-registry": "現在のユーザーの Software レジストリキーに書き込み",

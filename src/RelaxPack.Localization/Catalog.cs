@@ -43,6 +43,19 @@ public sealed class Catalog
 
     public string DefaultLanguage => language;
 
+    public string Format(string key, string argument)
+    {
+        string template = this[key];
+        try
+        {
+            return string.Format(template, argument);
+        }
+        catch (FormatException)
+        {
+            return string.Format(BuiltIn.GetMessages(language)[key], argument);
+        }
+    }
+
     public string this[string key] => external is not null && external.TryGetValue(key, out string? value)
         && !string.IsNullOrWhiteSpace(value) ? value
         : embedded is not null && embedded.TryGetValue(key, out string? translated) ? translated
