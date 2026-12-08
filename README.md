@@ -64,6 +64,8 @@ dotnet run --project src/RelaxPack.Studio -c Release
 
 原 Setup 丢失后，可以用独立 Bootstrapper 根据收据卸载。当前用户安装需要产品 ID 和绝对安装路径。计算机范围的卸载需要管理员权限，并通过产品 ID 解析固定的 Program Files 路径、检查受保护的容器。
 
+卸载可继续清理已有部分程序文件缺失的安装。安装收据必须有效，剩余程序文件仍需通过校验，额外文件或链接会阻止清理。旧版缓存卸载器若因缺失文件报错，可用新版独立 Bootstrapper 从同一收据继续卸载。
+
 ```powershell
 .\RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id Example.PlainFiles --directory "$PWD/out/example-install" --silent
 ```

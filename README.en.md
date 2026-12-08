@@ -64,6 +64,8 @@ dotnet run --project src/RelaxPack.Studio -c Release
 
 Run from a fresh output directory each time. The installer matches an installed application's receipt by ID and operates at the same directory. Keep the matching Setup.exe for repair. Apps should store mutable user data in a separate user-data directory. If unexpected or modified files appear inside the install root, the engine stops and preserves them.
 
+Uninstall can clean up an installation with missing payload files when its receipt is valid. Remaining files must still match the receipt. If an older cached uninstaller fails on a missing file, run receipt-based uninstall with the updated standalone bootstrapper.
+
 Before staging an install, upgrade, or repair, Setup compares the selected uncompressed payload size with free space on the destination volume. The check is a lower bound. File-system allocation, receipts, and concurrent writes can still affect available space.
 
 Set `compression` in project JSON or use **Payload compression** in Studio. The default `optimal` uses balanced per-file Deflate. Choose `fastest` to favor build time, `smallestSize` for tighter per-file Deflate, or `none` to store files without compression.

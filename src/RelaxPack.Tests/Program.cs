@@ -229,6 +229,14 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
 {
     string[] ReceiptArguments(string id) => ["--silent", "--uninstall-receipt", "--product-id", id, "--directory", receiptRoot];
     RunProcess(engine, 4, ReceiptArguments("Example.Different"));
+    string missing = Path.Combine(receiptRoot, "nested", "app.txt");
+    string modified = Path.Combine(receiptRoot, "keep.txt");
+    File.Delete(missing);
+    string original = File.ReadAllText(modified);
+    File.AppendAllText(modified, "local edit");
+    RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
+    Require(File.ReadAllText(modified) == original + "local edit", "Receipt uninstall changed modified payload");
+    File.WriteAllText(modified, original);
     string unknown = Path.Combine(receiptRoot, "user-data.txt");
     File.WriteAllText(unknown, "preserve");
     RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
@@ -249,9 +257,11 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     Require(File.Exists(Path.Combine(interruptedUpgrade, "nested", "app.txt")),
         "Conflicting transaction state changed the previous installation");
     Directory.Delete(receiptRoot + ".relaxpack-removal");
+    File.Delete(Path.Combine(interruptedUpgrade, "nested", "app.txt"));
     RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
     Require(!Directory.Exists(receiptRoot) && !Directory.Exists(interruptedUpgrade),
         "Standalone uninstall failed after an interrupted upgrade");
+    Console.WriteLine("PASS: receipt uninstall with missing payload, ownership conflicts and interrupted transactions.");
 }
 var inspected = PackageCompiler.Inspect(first[0]);
 Require(!inspected.HasCertificateTable && inspected.Manifest.Product == project.Product
@@ -458,6 +468,7 @@ File.WriteAllText(Path.Combine(root, "local-data.txt"), "keep");
 Run(second[0], 4, "--uninstall");
 Require(File.Exists(file) && File.Exists(Path.Combine(root, "local-data.txt")), "Refused uninstall changed files");
 File.Delete(Path.Combine(root, "local-data.txt"));
+File.Delete(file);
 Run(second[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Uninstall left an application directory");
 Run(second[0], 0);
@@ -469,8 +480,9 @@ Require(!Directory.Exists(root) && !Directory.Exists(removal), "Interrupted unin
 
 if (OperatingSystem.IsWindows())
 {
-    Run(second[0], 0);
-    using var setupImage = File.OpenRead(second[0]);
+    Run(first[0], 0);
+    File.Delete(Path.Combine(root, "keep.txt"));
+    using var setupImage = File.OpenRead(first[0]);
     using var archive = Bundle.Open(setupImage);
     FileStream? occupiedFile = null;
     int commitRequests = 0;
@@ -494,6 +506,7 @@ if (OperatingSystem.IsWindows())
     Require(commitRequests == 1 && renameRetries == 1 && !Directory.Exists(root) && !Directory.Exists(removal),
         "Uninstall did not recover from a temporary rename conflict within the original commit");
 }
+Console.WriteLine("PASS: Setup uninstall with missing payload, interrupted cleanup and rename retry.");
 
 string corrupt = Path.Combine(work, "corrupt.exe");
 File.Copy(first[0], corrupt);

@@ -104,9 +104,9 @@ public static class Installer
         Paths.NoLinks(backup);
         if (Directory.Exists(removal) && (Directory.Exists(root) || Directory.Exists(backup)))
             throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
-        var receipt = ReadInstallation(root, productId, allowMissing: false)
+        var receipt = ReadInstallation(root, productId, allowMissing: true)
             ?? ReadPendingInstallation(removal, productId)
-            ?? ReadInstallation(backup, productId, allowMissing: false)
+            ?? ReadInstallation(backup, productId, allowMissing: true)
             ?? throw new IOException("The product is not installed at this location.");
         if (machine ? receipt.Scope != "machine" : receipt.Scope is not (null or "user"))
             throw new InvalidDataException("The installation receipt does not match the requested scope.");
@@ -192,10 +192,13 @@ public static class Installer
             if (operation == "uninstall")
                 return;
         }
-        Recover(root, backup, manifest.Product.Id, operation == "repair", shortcuts, registry, services, driverStore, log);
+        // A missing payload is already removed for uninstall. Any remaining files
+        // must still match the receipt, just as they must for repair.
+        bool allowMissing = operation is "repair" or "uninstall";
+        Recover(root, backup, manifest.Product.Id, allowMissing, shortcuts, registry, services, driverStore, log);
 
         bool allowEmptyRoot = !machine && operation == "install";
-        var old = ReadInstallation(root, manifest.Product.Id, allowMissing: operation == "repair", allowEmpty: allowEmptyRoot);
+        var old = ReadInstallation(root, manifest.Product.Id, allowMissing, allowEmpty: allowEmptyRoot);
         if (old is null && operation != "install")
             throw new IOException("The product is not installed at this location.");
         if (old is not null && operation == "repair" && old.Product.Version != manifest.Product.Version)
@@ -224,13 +227,13 @@ public static class Installer
             services?.Update(old?.Services, null, verifyOnly: true);
             ActionRunner.Run(old!, "preUninstall", root, log, cancellationToken);
             if (applicable.Any(action => action.Phase == "preUninstall"))
-                ReadInstallation(root, manifest.Product.Id, allowMissing: false);
+                ReadInstallation(root, manifest.Product.Id, allowMissing: true);
             beginCommit?.Invoke();
             driverStore?.Remove(root, old);
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
-            MoveForCommit(root, removal, manifest.Product.Id, false, "uninstall", log);
+            MoveForCommit(root, removal, manifest.Product.Id, allowMissingFiles: true, "uninstall", log);
             log("Uninstall committed; removing owned integrations and files.");
             shortcuts.Update(old?.OwnedShortcuts, null);
             registry.Update(old?.OwnedRegistry, null);
