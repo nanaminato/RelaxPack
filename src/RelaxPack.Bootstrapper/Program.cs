@@ -32,6 +32,7 @@ try
     bool acceptLicense = false;
     bool allowActions = false;
     bool registerApp = false;
+    bool forceUninstall = false;
     string[]? components = null;
     for (int index = 0; index < args.Length; index++)
     {
@@ -52,6 +53,9 @@ try
                 break;
             case "--uninstall" when operation == "install":
                 operation = "uninstall";
+                break;
+            case "--force-uninstall" when !forceUninstall:
+                forceUninstall = true;
                 break;
             case "--uninstall-receipt" when operation == "install":
                 operation = "uninstall";
@@ -90,9 +94,9 @@ try
                 components = list == "" ? [] : list.Split(',', StringSplitOptions.TrimEntries);
                 break;
             default:
-                Console.Error.WriteLine($"""{catalog["setupUsage"]}: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall] [--language TAG] [--language-file FILE] [--log NEW_FILE]""");
-                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui]""");
-                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID [--silent | --gui]""");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: Setup.exe [--silent | --gui] [--preview] [--accept-license] [--allow-actions] [--register-app] [--components ID,ID] [--directory PATH] [--repair | --uninstall [--force-uninstall]] [--language TAG] [--language-file FILE] [--log NEW_FILE]""");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id ID --directory ABSOLUTE_PATH [--silent | --gui] [--force-uninstall]""");
+                Console.Error.WriteLine($"""{catalog["setupUsage"]}: RelaxPack.Bootstrapper.exe --uninstall-machine-receipt --product-id ID [--silent | --gui] [--force-uninstall]""");
                 return 2;
         }
     }
@@ -105,6 +109,11 @@ try
     if ((silent && gui) || (components is not null && operation != "install"))
     {
         Console.Error.WriteLine(catalog["setupModeOptions"]);
+        return 2;
+    }
+    if (forceUninstall && operation != "uninstall")
+    {
+        Console.Error.WriteLine(catalog["forceUninstallOption"]);
         return 2;
     }
     if (registerApp && (operation == "uninstall" || preview))
@@ -451,6 +460,30 @@ try
             InstallerProgress OpenProgress(int count) => new(dialogTitle, catalog["operationInProgress"], catalog["cancelInProgress"], count);
             void Apply(TextDialog.WizardUpgrade? upgrade)
             {
+                try
+                {
+                    ApplyTransaction(upgrade, forceUninstall);
+                }
+                catch (InstalledPayloadChangedException changed) when (operation == "uninstall" && !forceUninstall)
+                {
+                    if (!showDialogs)
+                    {
+                        Console.Error.WriteLine(catalog["forceUninstallOption"]);
+                        throw;
+                    }
+
+                    progress?.Dispose();
+                    progress = null;
+                    if (!TextDialog.ConfirmOperation(dialogTitle,
+                            $"{catalog["forceUninstallWarning"]}\n\n{changed.FilePath}",
+                            catalog["forceUninstall"], catalog["forceUninstall"], catalog["cancelButton"]))
+                        throw new OperationCanceledException();
+                    ApplyTransaction(upgrade, force: true);
+                }
+            }
+
+            void ApplyTransaction(TextDialog.WizardUpgrade? upgrade, bool force)
+            {
                 if (showDialogs && operation == "uninstall")
                     progress = OpenProgress(0);
                 Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,
@@ -481,7 +514,7 @@ try
                         ? (root, installed) => InstalledApp.Prepare(cachedImage!, installed, root)
                         : null, reportBytes: upgrade is not null ? upgrade.ReportBytes
                             : showDialogs ? (copied, total, path) => progress?.ReportBytes(copied, total, path) : null,
-                    verifyRuntime: VerifyRuntime);
+                    verifyRuntime: VerifyRuntime, forceUninstall: force);
             }
 
             if (wizardUpgradeFrom is null)
@@ -597,6 +630,7 @@ static bool IsOperationFailure(Exception error) => error is IOException or Inval
 static string DescribeError(Catalog catalog, Exception error) =>
     error switch
     {
+        InstalledPayloadChangedException changed => $"{catalog["installedPayloadChanged"]}\n\n{changed.FilePath}",
         InstallFileInUseException occupied => $"{catalog["fileInUse"]}\n{occupied.RelativePath}",
         DriverPackageValidationException validation => validation.DriverId is { } driver
             ? $"{catalog["driverValidationFailed"]}\n{driver}\n{validation.InnerException?.Message}"

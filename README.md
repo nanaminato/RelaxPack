@@ -64,7 +64,9 @@ dotnet run --project src/RelaxPack.Studio -c Release
 
 原 Setup 丢失后，可以用独立 Bootstrapper 根据收据卸载。当前用户安装需要产品 ID 和绝对安装路径。计算机范围的卸载需要管理员权限，并通过产品 ID 解析固定的 Program Files 路径、检查受保护的容器。
 
-卸载可继续清理已有部分程序文件缺失的安装。安装收据必须有效，剩余程序文件仍需通过校验，额外文件或链接会阻止清理。旧版缓存卸载器若因缺失文件报错，可用新版独立 Bootstrapper 从同一收据继续卸载。
+卸载可以清理部分程序文件已缺失的安装。普通卸载校验剩余文件的哈希。发现 DLL 等安装文件被修改时，图形卸载器会显示文件路径并允许选择「强制卸载」或取消。静默卸载需显式添加 `--force-uninstall`。
+
+强制卸载依据有效收据删除安装文件，并清理应用拥有的快捷方式、注册值和适用的服务或驱动。此模式跳过安装包自带的卸载操作，避免运行可能已替换的文件。额外文件、链接或归属冲突仍需先处理。程序正在使用文件时，请关闭程序后重试。旧版缓存卸载器无法处理修改过的文件时，可使用新版独立 Bootstrapper 对同一收据执行卸载，例如下面的命令加上 `--force-uninstall`。
 
 ```powershell
 .\RelaxPack.Bootstrapper.exe --uninstall-receipt --product-id Example.PlainFiles --directory "$PWD/out/example-install" --silent

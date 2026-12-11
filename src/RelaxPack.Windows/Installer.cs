@@ -104,9 +104,11 @@ public static class Installer
         Paths.NoLinks(backup);
         if (Directory.Exists(removal) && (Directory.Exists(root) || Directory.Exists(backup)))
             throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
-        var receipt = ReadInstallation(root, productId, allowMissing: true)
-            ?? ReadPendingInstallation(removal, productId)
-            ?? ReadInstallation(backup, productId, allowMissing: true)
+        // Resolve the product and scope before the UI can offer a hash-mismatch override.
+        // Apply validates the payload again under the transaction lock.
+        var receipt = ReadInstallation(root, productId, allowMissing: true, allowChanged: true)
+            ?? ReadPendingInstallation(removal, productId, allowChanged: true)
+            ?? ReadInstallation(backup, productId, allowMissing: true, allowChanged: true)
             ?? throw new IOException("The product is not installed at this location.");
         if (machine ? receipt.Scope != "machine" : receipt.Scope is not (null or "user"))
             throw new InvalidDataException("The installation receipt does not match the requested scope.");
@@ -121,12 +123,16 @@ public static class Installer
         Func<InstallAction[], bool>? authorizeActions = null,
         Func<string, Manifest, RegistryString[]>? registerInstalledApp = null,
         Action<long, long, string>? reportBytes = null,
-        Action<RuntimeRequirement[]>? verifyRuntime = null)
+        Action<RuntimeRequirement[]>? verifyRuntime = null, bool forceUninstall = false)
     {
         if (operation is not ("install" or "repair" or "uninstall"))
             throw new ArgumentException("Unrecognized installation operation.", nameof(operation));
         if (operation != "uninstall")
+        {
             ArgumentNullException.ThrowIfNull(zip);
+            if (forceUninstall)
+                throw new InvalidDataException("Force is available only for uninstall.");
+        }
         if (requestedComponents is not null && operation != "install")
             throw new InvalidDataException("Use --components only for install or upgrade.");
         HashSet<string>? explicitSelection = requestedComponents is null ? null
@@ -167,7 +173,8 @@ public static class Installer
         if (machine)
             foreach (string directory in new[] { root, backup, removal }.Where(Directory.Exists))
             {
-                var receipt = ReadPendingInstallation(directory, manifest.Product.Id);
+                var receipt = ReadPendingInstallation(directory, manifest.Product.Id,
+                    allowChanged: forceUninstall || directory == removal);
                 if (receipt is not null && (receipt.Scope != "machine"
                     || receipt.OwnedShortcuts is { Length: > 0 } || receipt.Actions is { Length: > 0 }))
                     throw new InvalidDataException("An existing receipt is incompatible with machine scope.");
@@ -183,22 +190,22 @@ public static class Installer
         {
             if (Directory.Exists(root) || Directory.Exists(backup))
                 throw new IOException("Conflicting installation state. Preserve the directories and inspect them before retrying.");
-            var interrupted = ReadPendingInstallation(removal, manifest.Product.Id);
+            var interrupted = ReadPendingInstallation(removal, manifest.Product.Id, allowChanged: true);
             shortcuts.Update(interrupted?.OwnedShortcuts, null);
             registry.Update(interrupted?.OwnedRegistry, null);
             services?.Update(interrupted?.Services, null);
-            RemoveBackup(removal, manifest.Product.Id);
+            RemoveBackup(removal, manifest.Product.Id, allowChanged: true);
             log("Finished cleaning up an interrupted uninstall.");
             if (operation == "uninstall")
                 return;
         }
-        // A missing payload is already removed for uninstall. Any remaining files
-        // must still match the receipt, just as they must for repair.
+        // A missing payload is already removed for uninstall. Force relaxes
+        // content verification while preserving receipt and path ownership checks.
         bool allowMissing = operation is "repair" or "uninstall";
-        Recover(root, backup, manifest.Product.Id, allowMissing, shortcuts, registry, services, driverStore, log);
+        Recover(root, backup, manifest.Product.Id, allowMissing, shortcuts, registry, services, driverStore, log, forceUninstall);
 
         bool allowEmptyRoot = !machine && operation == "install";
-        var old = ReadInstallation(root, manifest.Product.Id, allowMissing, allowEmpty: allowEmptyRoot);
+        var old = ReadInstallation(root, manifest.Product.Id, allowMissing, allowEmpty: allowEmptyRoot, allowChanged: forceUninstall);
         if (old is null && operation != "install")
             throw new IOException("The product is not installed at this location.");
         if (old is not null && operation == "repair" && old.Product.Version != manifest.Product.Version)
@@ -209,7 +216,7 @@ public static class Installer
             CheckReplaceableFiles(root, old);
         var declaredActions = operation == "uninstall" ? old?.Actions : manifest.Actions;
         InstallAction.Validate(declaredActions);
-        var applicable = (declaredActions ?? []).Where(action => operation switch
+        var applicable = (forceUninstall ? [] : declaredActions ?? []).Where(action => operation switch
         {
             "install" => action.Phase is "preInstall" or "postInstall",
             "uninstall" => action.Phase is "preUninstall" or "postUninstall",
@@ -225,7 +232,10 @@ public static class Installer
             shortcuts.Update(old?.OwnedShortcuts, null, verifyOnly: true);
             registry.Update(old?.OwnedRegistry, null, verifyOnly: true);
             services?.Update(old?.Services, null, verifyOnly: true);
-            ActionRunner.Run(old!, "preUninstall", root, log, cancellationToken);
+            if (forceUninstall)
+                log("Force uninstall authorized; removing receipt-owned files and skipping package uninstall actions.");
+            else
+                ActionRunner.Run(old!, "preUninstall", root, log, cancellationToken);
             if (applicable.Any(action => action.Phase == "preUninstall"))
                 ReadInstallation(root, manifest.Product.Id, allowMissing: true);
             beginCommit?.Invoke();
@@ -233,13 +243,17 @@ public static class Installer
             // The rename is the commit. The distinct destination makes any
             // interrupted cleanup distinguishable from an interrupted upgrade.
             log("Committing uninstall.");
-            MoveForCommit(root, removal, manifest.Product.Id, allowMissingFiles: true, "uninstall", log);
+            MoveForCommit(root, removal, manifest.Product.Id, allowMissingFiles: true, "uninstall", log, allowChanged: forceUninstall);
             log("Uninstall committed; removing owned integrations and files.");
             shortcuts.Update(old?.OwnedShortcuts, null);
             registry.Update(old?.OwnedRegistry, null);
             services?.Update(old?.Services, null);
-            try { ActionRunner.Run(old!, "postUninstall", removal, log, CancellationToken.None); }
-            finally { RemoveBackup(removal, manifest.Product.Id); }
+            try
+            {
+                if (!forceUninstall)
+                    ActionRunner.Run(old!, "postUninstall", removal, log, CancellationToken.None);
+            }
+            finally { RemoveBackup(removal, manifest.Product.Id, allowChanged: forceUninstall); }
             log("Uninstalled.");
             return;
         }
@@ -438,7 +452,7 @@ public static class Installer
     }
 
     private static void MoveForCommit(string source, string destination, string productId, bool allowMissingFiles,
-        string phase, Action<string> log)
+        string phase, Action<string> log, bool allowChanged = false)
     {
         const int retryLimit = 4;
         for (int attempt = 0; ; attempt++)
@@ -455,7 +469,7 @@ public static class Installer
                 log($"Windows deferred the {phase} rename (0x{error.HResult:X8}); retry {attempt + 1} of {retryLimit}.");
                 Thread.Sleep(250);
                 Paths.NoLinks(destination);
-                if (ReadInstallation(source, productId, allowMissingFiles) is null)
+                if (ReadInstallation(source, productId, allowMissingFiles, allowChanged: allowChanged) is null)
                     throw new IOException($"The source disappeared before the {phase} rename: {source}", error);
             }
         }
@@ -520,15 +534,16 @@ public static class Installer
     }
 
     private static void Recover(string root, string backup, string id, bool allowMissing, ShortcutDeployment shortcuts,
-        RegistryDeployment registry, ServiceDeployment? services, DriverStoreProductDeployment? drivers, Action<string> log)
+        RegistryDeployment registry, ServiceDeployment? services, DriverStoreProductDeployment? drivers, Action<string> log,
+        bool forceUninstall)
     {
         if (!Directory.Exists(backup))
             return;
         if (!Directory.Exists(root))
         {
-            if (ReadInstallation(backup, id, allowMissing) is null)
+            if (ReadInstallation(backup, id, allowMissing, allowChanged: forceUninstall) is null)
                 throw new IOException("The recovery backup disappeared before restoration.");
-            MoveForCommit(backup, root, id, allowMissing, "recover", log);
+            MoveForCommit(backup, root, id, allowMissing, "recover", log, allowChanged: forceUninstall);
             log("Restored previous installation after interruption.");
             return;
         }
@@ -543,19 +558,19 @@ public static class Installer
         log("Finished cleaning up the previous transaction.");
     }
 
-    private static Manifest? ReadPendingInstallation(string directory, string id) =>
+    private static Manifest? ReadPendingInstallation(string directory, string id, bool allowChanged = false) =>
         Directory.Exists(directory) && Directory.EnumerateFileSystemEntries(directory).Any()
-            ? ReadInstallation(directory, id, allowMissing: true)
+            ? ReadInstallation(directory, id, allowMissing: true, allowChanged: allowChanged)
             : null;
 
-    private static void RemoveBackup(string backup, string id)
+    private static void RemoveBackup(string backup, string id, bool allowChanged = false)
     {
         if (!Directory.EnumerateFileSystemEntries(backup).Any())
         {
             Directory.Delete(backup);
             return;
         }
-        var receipt = ReadInstallation(backup, id, allowMissing: true)!;
+        var receipt = ReadInstallation(backup, id, allowMissing: true, allowChanged: allowChanged)!;
         foreach (var file in receipt.Files)
         {
             string path = Paths.Under(backup, file.Path);
@@ -611,7 +626,8 @@ public static class Installer
         return receipt;
     }
 
-    private static Manifest? ReadInstallation(string root, string id, bool allowMissing, bool allowEmpty = false)
+    private static Manifest? ReadInstallation(string root, string id, bool allowMissing, bool allowEmpty = false,
+        bool allowChanged = false)
     {
         var receipt = ReadReceipt(root, id, allowEmpty);
         if (receipt is null)
@@ -650,8 +666,8 @@ public static class Installer
             for (int index = file.Path.IndexOf('/'); index >= 0; index = file.Path.IndexOf('/', index + 1))
                 parents.Add(file.Path[..index]);
             Paths.NoLinks(target);
-            if (!allowMissing || File.Exists(target))
-                Verify(target, file);
+            if (!allowChanged && (!allowMissing || File.Exists(target)))
+                Verify(target, file, installed: true);
         }
 
         var pending = new Stack<string>();
@@ -693,10 +709,14 @@ public static class Installer
         }
     }
 
-    internal static void Verify(string path, PayloadFile file)
+    internal static void Verify(string path, PayloadFile file, bool installed = false)
     {
         using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (input.Length != file.Bytes || !Convert.ToHexStringLower(SHA256.HashData(input)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+        {
+            if (installed)
+                throw new InstalledPayloadChangedException(path);
             throw new InvalidDataException($"File has changed: {path}");
+        }
     }
 }

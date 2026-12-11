@@ -236,15 +236,18 @@ if (OperatingSystem.IsWindows() && !MachineInstall.IsAdministrator())
     File.AppendAllText(modified, "local edit");
     RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
     Require(File.ReadAllText(modified) == original + "local edit", "Receipt uninstall changed modified payload");
-    File.WriteAllText(modified, original);
     string unknown = Path.Combine(receiptRoot, "user-data.txt");
     File.WriteAllText(unknown, "preserve");
     RunProcess(engine, 4, ReceiptArguments(project.Product.Id));
     Require(File.ReadAllText(unknown) == "preserve", "Receipt uninstall changed unowned data");
+    RunProcess(extractedEngine, 4, [.. ReceiptArguments(project.Product.Id), "--force-uninstall"]);
+    Require(File.ReadAllText(unknown) == "preserve" && File.ReadAllText(modified) == original + "local edit",
+        "Force uninstall deleted unowned data or partially removed the installation");
     File.Delete(unknown);
-    RunProcess(extractedEngine, 0, ReceiptArguments(project.Product.Id));
+    RunProcess(extractedEngine, 0, [.. ReceiptArguments(project.Product.Id), "--force-uninstall"]);
     Require(!Directory.Exists(receiptRoot), "Standalone engine failed to uninstall after deleting Setup");
     RunProcess(first[0], 0, ["--silent", "--directory", receiptRoot]);
+    File.AppendAllText(modified, "modified before a committed uninstall was interrupted");
     Directory.Move(receiptRoot, receiptRoot + ".relaxpack-removal");
     RunProcess(engine, 0, ReceiptArguments(project.Product.Id));
     Require(!Directory.Exists(receiptRoot) && !Directory.Exists(receiptRoot + ".relaxpack-removal"),
@@ -444,6 +447,14 @@ if (OperatingSystem.IsWindows())
 using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
     Run(second[0], 4);
 Require(File.ReadAllText(file) == "version 1", "Failed upgrade changed the old installation");
+File.AppendAllText(file, "local edit");
+string changedPathError = RunProcess(second[0], 4, ["--silent", "--directory", root, "--language", "zh-CN"]);
+Require(changedPathError.Contains("安装文件与安装收据不一致", StringComparison.Ordinal)
+    && changedPathError.Contains(file, StringComparison.Ordinal)
+    && File.ReadAllText(file) == "version 1local edit",
+    "Upgrade did not explain and preserve the modified installed file");
+File.WriteAllText(file, "version 1");
+
 File.WriteAllText(Path.Combine(root, "local-data.txt"), "keep");
 Run(second[0], 4);
 Require(File.ReadAllText(Path.Combine(root, "local-data.txt")) == "keep", "Upgrade removed local data");
@@ -471,6 +482,15 @@ File.Delete(Path.Combine(root, "local-data.txt"));
 File.Delete(file);
 Run(second[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Uninstall left an application directory");
+Run(second[0], 2, "--force-uninstall");
+Run(second[0], 0);
+File.AppendAllText(file, "modified");
+string modifiedUninstall = RunProcess(second[0], 4, ["--silent", "--directory", root, "--uninstall", "--language", "en-US"]);
+Require(modifiedUninstall.Contains("--force-uninstall", StringComparison.Ordinal) && File.Exists(file),
+    "Ordinary uninstall did not preserve the changed file and advertise explicit force");
+Run(second[0], 0, "--uninstall", "--force-uninstall");
+Require(!Directory.Exists(root) && !Directory.Exists(root + ".relaxpack-removal"), "Force uninstall left the installation or removal directory");
+
 Run(second[0], 0);
 string removal = root + ".relaxpack-removal";
 Directory.Move(root, removal);
@@ -1039,6 +1059,15 @@ Require(File.ReadAllText(installLog).Contains("Running preInstall") && File.Read
 Run(actionPackage[0], 0, "--uninstall", "--allow-actions", "--log", uninstallLog);
 Require(!Directory.Exists(root) && File.ReadAllText(uninstallLog).Contains("Running preUninstall")
     && File.ReadAllText(uninstallLog).Contains("Running postUninstall"), "Setup did not run both uninstall actions");
+string forcedUninstallLog = Path.Combine(work, "actions-force-uninstall.log");
+Run(actionPackage[0], 0, "--allow-actions");
+File.AppendAllText(Path.Combine(root, "app.exe"), "modified");
+Run(actionPackage[0], 0, "--uninstall", "--force-uninstall", "--log", forcedUninstallLog);
+Require(!Directory.Exists(root) &&
+    !File.ReadAllText(forcedUninstallLog).Contains("Running preUninstall", StringComparison.Ordinal) &&
+    !File.ReadAllText(forcedUninstallLog).Contains("Running postUninstall", StringComparison.Ordinal),
+    "Force uninstall executed a package action or left installed files");
+
 var failurePackage = PackageCompiler.Compile(actionsProject with { Actions = [new("preInstall", "app.exe", ["--bad-option"])] },
     projectPath, engine, Path.Combine(work, "failed-action"));
 Run(failurePackage[0], 4, "--allow-actions");
@@ -1206,7 +1235,12 @@ void Run(string setup, int expected, params string[] options)
 
 static string RunProcess(string setup, int expected, string[] options)
 {
-    var start = new ProcessStartInfo(setup) { UseShellExecute = false, RedirectStandardError = true };
+    var start = new ProcessStartInfo(setup)
+    {
+        UseShellExecute = false,
+        RedirectStandardError = true,
+        StandardErrorEncoding = System.Text.Encoding.UTF8
+    };
     foreach (var value in options)
         start.ArgumentList.Add(value);
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start Setup.exe.");
