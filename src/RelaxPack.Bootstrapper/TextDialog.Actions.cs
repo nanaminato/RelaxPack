@@ -210,13 +210,10 @@ internal static unsafe partial class TextDialog
 
             if (selected)
             {
-                nint checkPen = CreatePen(0, Math.Max(2, dpi * 2 / 96), theme.OnAccent);
-                previousPen = SelectObject(context, checkPen);
-                MoveToEx(context, left + size * 24 / 100, top + size * 52 / 100, 0);
-                LineTo(context, left + size * 43 / 100, top + size * 71 / 100);
-                LineTo(context, left + size * 76 / 100, top + size * 31 / 100);
-                SelectObject(context, previousPen);
-                DeleteObject(checkPen);
+                DrawCheck(context, theme.OnAccent, 2 * dpi / 96f,
+                    new(left + size * 24 / 100, top + size * 52 / 100),
+                    new(left + size * 43 / 100, top + size * 71 / 100),
+                    new(left + size * 76 / 100, top + size * 31 / 100));
             }
 
             const uint getFont = 0x0031;

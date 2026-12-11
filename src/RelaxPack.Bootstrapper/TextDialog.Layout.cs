@@ -13,6 +13,7 @@ internal static unsafe partial class TextDialog
 
     private sealed class DialogLayout(nint window, params (int Id, Anchor Anchor)[] rules)
     {
+        private readonly int initialDpi = (int)GetDpiForWindow(window);
         private readonly WizardRect initialClient = ClientBounds(window);
         private readonly WizardRect initialFrame = WindowBounds(window);
         private readonly (nint Handle, WizardRect Bounds, Anchor Anchor)[] controls = Capture(window, rules);
@@ -20,26 +21,33 @@ internal static unsafe partial class TextDialog
         public (int Width, int Height) Extra(nint window)
         {
             var client = ClientBounds(window);
-            return (Math.Max(0, client.Right - initialClient.Right), Math.Max(0, client.Bottom - initialClient.Bottom));
+            int dpi = (int)GetDpiForWindow(window);
+            return (Math.Max(0, client.Right - Scale(initialClient.Right, dpi)),
+                Math.Max(0, client.Bottom - Scale(initialClient.Bottom, dpi)));
         }
 
         public void Apply(nint window)
         {
             var (width, height) = Extra(window);
+            int dpi = (int)GetDpiForWindow(window);
             foreach (var (handle, bounds, anchor) in controls)
             {
-                int x = bounds.Left + ((anchor & Anchor.Right) != 0 ? width : 0);
-                int y = bounds.Top + ((anchor & Anchor.Bottom) != 0 ? height : 0);
-                int w = bounds.Right - bounds.Left + ((anchor & Anchor.Width) != 0 ? width : 0);
-                int h = bounds.Bottom - bounds.Top + ((anchor & Anchor.Height) != 0 ? height : 0);
+                int x = Scale(bounds.Left, dpi) + ((anchor & Anchor.Right) != 0 ? width : 0);
+                int y = Scale(bounds.Top, dpi) + ((anchor & Anchor.Bottom) != 0 ? height : 0);
+                int w = Scale(bounds.Right - bounds.Left, dpi) + ((anchor & Anchor.Width) != 0 ? width : 0);
+                int h = Scale(bounds.Bottom - bounds.Top, dpi) + ((anchor & Anchor.Height) != 0 ? height : 0);
                 SetWindowPos(handle, 0, x, y, w, h, 0x0014); // SWP_NOACTIVATE | SWP_NOZORDER
             }
         }
 
-        public void SetMinimum(nint address)
+        private int Scale(int pixels, int dpi) => (int)Math.Round((double)pixels * dpi / initialDpi);
+
+        public void SetMinimum(nint window, nint address)
         {
             var limits = (WindowSizeLimits*)address;
-            limits->MinTrack = new(initialFrame.Right - initialFrame.Left, initialFrame.Bottom - initialFrame.Top);
+            int dpi = (int)GetDpiForWindow(window);
+            limits->MinTrack = new(Scale(initialFrame.Right - initialFrame.Left, dpi),
+                Scale(initialFrame.Bottom - initialFrame.Top, dpi));
         }
 
         private static (nint, WizardRect, Anchor)[] Capture(nint window, (int Id, Anchor Anchor)[] rules)

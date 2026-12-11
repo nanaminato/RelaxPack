@@ -81,18 +81,13 @@ internal static unsafe partial class TextDialog
         fixed (byte* layout = template)
         {
             nint module = GetModuleHandle(0);
-            const uint imageIcon = 1;
-            const int smallIconWidth = 49, smallIconHeight = 50;
-            nint smallIcon = LoadImage(module, Bundle.InstallerIconResourceId, imageIcon,
-                GetSystemMetrics(smallIconWidth), GetSystemMetrics(smallIconHeight), 0);
-            nint largeIcon = LoadImage(module, Bundle.InstallerIconResourceId, imageIcon, 64, 64, 0);
             nint backdropBrush = CreateSolidBrush(theme.Backdrop);
             nint layerBrush = CreateSolidBrush(theme.Layer);
             nint cardBrush = CreateSolidBrush(theme.Card);
             try
             {
                 var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
-                    choices, selected, smallIcon, largeIcon, 0, 0, 0, 0, 0,
+                    choices, selected, 0, 0, 0, 0, 0, 0,
                     backdropBrush, layerBrush, cardBrush,
                     focusDecline || accept is null ? DeclineId : !includeByDefault && skip is not null && edited is null ? SkipId : AcceptId,
                     language, classicPicker, footerTopDlu, theme, 0);
@@ -105,10 +100,6 @@ internal static unsafe partial class TextDialog
             }
             finally
             {
-                if (smallIcon != 0)
-                    DestroyIcon(smallIcon);
-                if (largeIcon != 0)
-                    DestroyIcon(largeIcon);
                 foreach (nint brush in new[] { backdropBrush, layerBrush, cardBrush })
                     if (brush != 0)
                         DeleteObject(brush);
@@ -117,7 +108,7 @@ internal static unsafe partial class TextDialog
     }
 
     private record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
-        int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont, nint ProductFont, nint BodyFont, nint SmallFont,
+        int Selected, nint SmallIcon, nint HeadingFont, nint ProductFont, nint BodyFont, nint SmallFont,
         nint ButtonFont, nint BackdropBrush, nint LayerBrush, nint CardBrush,
         ushort DefaultAction, bool Language, bool ClassicPicker, short FooterTopDlu, InstallerTheme.Palette Theme, nint Layout);
 
@@ -248,7 +239,6 @@ internal static unsafe partial class TextDialog
         const uint command = 0x0111;
         const uint close = 0x0010;
         const uint ncDestroy = 0x0082;
-        const uint setFont = 0x0030;
         const uint setText = 0x000C;
         const uint getText = 0x000D;
         const uint getTextLength = 0x000E;
@@ -256,11 +246,26 @@ internal static unsafe partial class TextDialog
         const uint addChoice = 0x0143;
         const uint getChoice = 0x0147;
         const uint setChoice = 0x014E;
-        const uint setIcon = 0x0080;
         const uint eraseBackground = 0x0014;
         const uint paint = 0x000F;
         const uint drawItem = 0x002B;
         int dialogUser = 2 * sizeof(nint); // DWLP_USER
+        if (message == DpiChangedMessage)
+        {
+            PostMessage(window, RefreshDpiMessage, 0, 0);
+            return 0;
+        }
+        if (message == RefreshDpiMessage)
+        {
+            var refreshed = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (refreshed == null)
+                return 0;
+            RefreshDocumentDpi(window, refreshed);
+            if (refreshed->Layout != 0)
+                ((DialogLayout)GCHandle.FromIntPtr(refreshed->Layout).Target!).Apply(window);
+            InvalidateRect(window, 0, true);
+            return 1;
+        }
         if (message is ResizeMessage or MinimumSizeMessage)
         {
             var data = (DocumentData*)GetWindowLongPtr(window, dialogUser);
@@ -269,7 +274,7 @@ internal static unsafe partial class TextDialog
                 var layout = (DialogLayout)GCHandle.FromIntPtr(data->Layout).Target!;
                 if (message == MinimumSizeMessage)
                 {
-                    layout.SetMinimum(lParam);
+                    layout.SetMinimum(window, lParam);
                     SetWindowLongPtr(window, 0, 0);
                     return 1;
                 }
@@ -369,51 +374,7 @@ internal static unsafe partial class TextDialog
             ((DocumentData*)lParam)->Layout = GCHandle.ToIntPtr(GCHandle.Alloc(layout));
             const uint setDefaultId = 0x0401;
             SendMessage(window, setDefaultId, data.DefaultAction, 0);
-            uint dpi = GetDpiForWindow(window);
-            string fontFace = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
-            {
-                "zh" => "Microsoft YaHei UI",
-                "ja" => "Yu Gothic UI",
-                _ => "Segoe UI"
-            };
-            nint headingFont = CreateUiFont(14, 600, dpi, fontFace);
-            if (headingFont != 0)
-            {
-                ((DocumentData*)lParam)->HeadingFont = headingFont;
-                SendDlgItemMessage(window, CaptionId, setFont, headingFont, 1);
-            }
-            nint productFont = CreateUiFont(12, 600, dpi, fontFace);
-            if (productFont != 0)
-            {
-                ((DocumentData*)lParam)->ProductFont = productFont;
-                SendDlgItemMessage(window, ProductNameId, setFont, productFont, 1);
-            }
-            nint bodyFont = CreateUiFont(10, 400, dpi, fontFace);
-            if (bodyFont != 0)
-            {
-                ((DocumentData*)lParam)->BodyFont = bodyFont;
-                SendDlgItemMessage(window, DocumentId, setFont, bodyFont, 1);
-                if (data.Language)
-                    SendDlgItemMessage(window, LanguageBodyId, setFont, bodyFont, 1);
-            }
-            nint smallFont = CreateUiFont(9, 400, dpi, fontFace);
-            if (smallFont != 0)
-            {
-                ((DocumentData*)lParam)->SmallFont = smallFont;
-                if (data.Language)
-                    SendDlgItemMessage(window, LanguageBrandId, setFont, smallFont, 1);
-            }
-            nint buttonFont = CreateUiFont(9, 400, dpi, fontFace);
-            if (buttonFont != 0)
-            {
-                ((DocumentData*)lParam)->ButtonFont = buttonFont;
-                foreach (int id in new[] { AcceptId, DeclineId, SkipId })
-                    SendDlgItemMessage(window, id, setFont, buttonFont, 1);
-            }
-            if (data.SmallIcon != 0)
-                SendMessage(window, setIcon, 0, data.SmallIcon);
-            if (data.LargeIcon != 0)
-                SendMessage(window, setIcon, 1, data.LargeIcon);
+            RefreshDocumentDpi(window, (DocumentData*)lParam);
             if (data.Choices != 0)
             {
                 var options = (string[])GCHandle.FromIntPtr(data.Choices).Target!;
@@ -430,8 +391,6 @@ internal static unsafe partial class TextDialog
             }
             if (data.Capacity != 0)
                 SendDlgItemMessage(window, DocumentId, setTextLimit, data.Capacity - 1, 0);
-            nint textMargin = (nint)Math.Max(4, (int)dpi * 6 / 96);
-            SendDlgItemMessage(window, DocumentId, 0x00D3, 3, textMargin | (textMargin << 16)); // EM_SETMARGINS
             if (SendDlgItemMessage(window, DocumentId, setText, 0, data.Contents) == 0
                 || SendDlgItemMessage(window, DocumentId, getTextLength, 0, 0) != data.Length)
                 EndDialog(window, -2);
@@ -445,6 +404,8 @@ internal static unsafe partial class TextDialog
                 foreach (nint font in new[] { data->HeadingFont, data->ProductFont, data->BodyFont, data->SmallFont, data->ButtonFont })
                     if (font != 0)
                         DeleteObject(font);
+                if (data->SmallIcon != 0)
+                    DestroyIcon(data->SmallIcon);
                 if (data->Layout != 0)
                     GCHandle.FromIntPtr(data->Layout).Free();
                 SetWindowLongPtr(window, dialogUser, 0);
@@ -505,14 +466,54 @@ internal static unsafe partial class TextDialog
         return 0;
     }
 
+    private static void RefreshDocumentDpi(nint window, DocumentData* data)
+    {
+        uint dpi = GetDpiForWindow(window);
+        string fontFace = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
+        {
+            "zh" => "Microsoft YaHei UI",
+            "ja" => "Yu Gothic UI",
+            _ => "Segoe UI"
+        };
+        nint headingFont = data->HeadingFont = ReplaceFont(data->HeadingFont, 14, 600, dpi, fontFace);
+        if (headingFont != 0)
+        {
+            SendDlgItemMessage(window, CaptionId, 0x0030, headingFont, 1);
+        }
+        nint productFont = data->ProductFont = ReplaceFont(data->ProductFont, 12, 600, dpi, fontFace);
+        if (productFont != 0)
+        {
+            SendDlgItemMessage(window, ProductNameId, 0x0030, productFont, 1);
+        }
+        nint bodyFont = data->BodyFont = ReplaceFont(data->BodyFont, 10, 400, dpi, fontFace);
+        if (bodyFont != 0)
+        {
+            SendDlgItemMessage(window, DocumentId, 0x0030, bodyFont, 1);
+            if (data->Language)
+                SendDlgItemMessage(window, LanguageBodyId, 0x0030, bodyFont, 1);
+        }
+        nint smallFont = data->SmallFont = ReplaceFont(data->SmallFont, 9, 400, dpi, fontFace);
+        if (smallFont != 0)
+        {
+            if (data->Language)
+                SendDlgItemMessage(window, LanguageBrandId, 0x0030, smallFont, 1);
+        }
+        nint buttonFont = data->ButtonFont = ReplaceFont(data->ButtonFont, 9, 400, dpi, fontFace);
+        if (buttonFont != 0)
+        {
+            foreach (int id in new[] { AcceptId, DeclineId, SkipId })
+                SendDlgItemMessage(window, id, 0x0030, buttonFont, 1);
+        }
+        if (data->Choices == 0)
+        {
+            nint textMargin = (nint)Math.Max(4, (int)dpi * 6 / 96);
+            SendDlgItemMessage(window, DocumentId, 0x00D3, 3, textMargin | (textMargin << 16)); // EM_SETMARGINS
+        }
+        data->SmallIcon = RefreshCaptionIcon(window, dpi, data->SmallIcon);
+    }
+
     [LibraryImport("kernel32.dll", EntryPoint = "GetModuleHandleW")]
     private static partial nint GetModuleHandle(nint moduleName);
-
-    [LibraryImport("user32.dll", EntryPoint = "LoadImageW")]
-    private static partial nint LoadImage(nint module, nint name, uint type, int width, int height, uint flags);
-
-    [LibraryImport("user32.dll")]
-    private static partial int GetSystemMetrics(int index);
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForWindow(nint window);

@@ -53,7 +53,7 @@ internal static unsafe partial class TextDialog
             // Footer hairline divider.
             Fill(footerEdge, theme.Border);
 
-            DrawHeader(window, context, state);
+            DrawHeader(window, context);
             DrawSteps(window, context, state, dpi);
 
             if (state.Page == 0)
@@ -87,15 +87,11 @@ internal static unsafe partial class TextDialog
         }
     }
 
-    private static void DrawHeader(nint window, nint context, WizardState state)
+    private static void DrawHeader(nint window, nint context)
     {
-        if (state.Icon == 0)
-            return;
         var icon = new WizardRect(16, 9, 44, 37);
         Map(window, ref icon);
-        int size = Math.Min(icon.Right - icon.Left, icon.Bottom - icon.Top);
-        DrawIconEx(context, (icon.Left + icon.Right - size) / 2, (icon.Top + icon.Bottom - size) / 2,
-            state.Icon, size, size, 0, 0, 3);
+        DrawProductIcon(context, icon);
     }
 
     private static void DrawSteps(nint window, nint context, WizardState state, int dpi)
@@ -143,23 +139,15 @@ internal static unsafe partial class TextDialog
                 var second = new WizardRect(19, center + 3, 25, center - 3);
                 Map(window, ref first);
                 Map(window, ref second);
-                using var pen = new PenScope(context, theme.Accent, 2, dpi);
-                MoveToEx(context, first.Left, first.Top, 0);
-                LineTo(context, second.Left, second.Top);
-                LineTo(context, second.Right, second.Bottom);
-            }
-            else if (step == state.Page)
-            {
-                // Active step: clean accent dot.
-                var dot = new WizardRect(18, center - 3, 24, center + 3);
-                Map(window, ref dot);
-                CircleMapped(context, dot, theme.Accent, theme.Accent);
+                DrawCheck(context, theme.Accent, 2 * dpi / 96f,
+                    new(first.Left, first.Top), new(second.Left, second.Top), new(second.Right, second.Bottom));
             }
             else
             {
-                // Upcoming step: subtle muted number.
-                DrawMappedText(window, context, (step + 1).ToString(), 15, top, 27, top + 24,
-                    state.SmallFont, theme.Muted, 0x00000025);
+                bool active = step == state.Page;
+                DrawMappedText(window, context, (step + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    15, top, 27, top + 24, active ? state.ProductFont : state.SmallFont,
+                    active ? theme.Accent : theme.Muted, 0x00000025);
             }
         }
     }
@@ -283,10 +271,8 @@ internal static unsafe partial class TextDialog
             var second = new WizardRect(129, 92, 139, 80);
             Map(window, ref first);
             Map(window, ref second);
-            using var pen = new PenScope(context, ink, 2, dpi);
-            MoveToEx(context, first.Left, first.Top, 0);
-            LineTo(context, second.Left, second.Top);
-            LineTo(context, second.Right, second.Bottom);
+            DrawCheck(context, ink, 2 * dpi / 96f,
+                    new(first.Left, first.Top), new(second.Left, second.Top), new(second.Right, second.Bottom));
         }
     }
 
@@ -351,24 +337,6 @@ internal static unsafe partial class TextDialog
     }
 
     private static void Map(nint window, ref WizardRect rectangle) => MapDialogRect(window, ref rectangle);
-
-    private sealed class PenScope : IDisposable
-    {
-        private readonly nint context;
-        private readonly nint previous;
-        private readonly nint pen;
-        public PenScope(nint context, uint color, int width, int dpi)
-        {
-            this.context = context;
-            pen = CreatePen(0, Math.Max(1, width * dpi / 96), color);
-            previous = SelectObject(context, pen);
-        }
-        public void Dispose()
-        {
-            SelectObject(context, previous);
-            DeleteObject(pen);
-        }
-    }
 
     [LibraryImport("user32.dll")]
     private static partial nint GetFocus();

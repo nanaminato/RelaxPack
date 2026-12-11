@@ -59,13 +59,7 @@ internal static unsafe partial class TextDialog
         FillRectColor(context, topLine, theme.Border);
         FillRectColor(context, bottomLine, theme.Border);
 
-        if (data->LargeIcon != 0)
-        {
-            var icon = MapRect(window, 16, 10, 44, 38);
-            int size = Math.Min(icon.Right - icon.Left, icon.Bottom - icon.Top);
-            DrawIconEx(context, (icon.Left + icon.Right - size) / 2, (icon.Top + icon.Bottom - size) / 2,
-                data->LargeIcon, size, size, 0, 0, 3);
-        }
+        DrawProductIcon(context, MapRect(window, 16, 10, 44, 38));
 
         if (data->SmallFont != 0)
         {
@@ -95,13 +89,7 @@ internal static unsafe partial class TextDialog
         FillRectColor(context, new WizardRect(0, footerY, surface.Right, footerY + 1), theme.Border);
 
         // App icon in header.
-        if (data->LargeIcon != 0)
-        {
-            var icon = MapRect(window, 16, 9, 38, 31);
-            int size = Math.Min(icon.Right - icon.Left, icon.Bottom - icon.Top);
-            DrawIconEx(context, (icon.Left + icon.Right - size) / 2, (icon.Top + icon.Bottom - size) / 2,
-                data->LargeIcon, size, size, 0, 0, 3);
-        }
+        DrawProductIcon(context, MapRect(window, 16, 9, 38, 31));
 
         // Frame around DocumentId (Fluent TextBox for editable path, Fluent Card for read-only content).
         if (data->Choices == 0)

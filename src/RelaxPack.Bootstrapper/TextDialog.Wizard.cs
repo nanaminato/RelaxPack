@@ -91,7 +91,6 @@ internal static unsafe partial class TextDialog
         byte[] template = WizardTemplate(state);
         var handle = GCHandle.Alloc(state);
         nint module = GetModuleHandle(0);
-        state.Icon = LoadImage(module, Bundle.InstallerIconResourceId, 1, 64, 64, 0);
         state.BackdropBrush = CreateSolidBrush(state.Theme.Backdrop);
         state.LayerBrush = CreateSolidBrush(state.Theme.Layer);
         state.CardBrush = CreateSolidBrush(state.Theme.Card);
@@ -206,53 +205,9 @@ internal static unsafe partial class TextDialog
             InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardLanguage), state.Theme.IsDark);
             InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardFinishBody), state.Theme.IsDark);
 
-            uint dpi = GetDpiForWindow(window);
-            string face = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
-            {
-                "zh" => "Microsoft YaHei UI",
-                "ja" => "Yu Gothic UI",
-                _ => "Segoe UI"
-            };
-            state.HeadingFont = CreateUiFont(16, 600, dpi, face);
-            state.ProductFont = CreateUiFont(13, 600, dpi, face);
-            state.FinishFont = CreateUiFont(15, 600, dpi, face);
-            state.BodyFont = CreateUiFont(10, 400, dpi, face);
-            state.SmallFont = CreateUiFont(9, 400, dpi, face);
-            state.RailFont = CreateUiFont(9, 400, dpi, face);
-            state.RailActiveFont = CreateUiFont(9, 600, dpi, face);
-            state.ButtonFont = CreateUiFont(9, 400, dpi, face);
-            state.PathFont = CreateUiFont(10, 400, dpi, face);
-            if (state.HeadingFont != 0)
-                SendDlgItemMessage(window, WizardTitle, 0x0030, state.HeadingFont, 1);
-            if (state.FinishFont != 0)
-                SendDlgItemMessage(window, WizardFinishTitle, 0x0030, state.FinishFont, 1);
-            if (state.ProductFont != 0)
-                SendDlgItemMessage(window, ProductNameId, 0x0030, state.ProductFont, 1);
-            foreach (int id in new[] { WizardBody, WizardFinishBody, WizardHint, WizardDetail, WizardLaunch,
-                         WizardLanguageLabel, WizardLanguage })
-                if (state.BodyFont != 0)
-                    SendDlgItemMessage(window, id, 0x0030, state.BodyFont, 1);
-            if (state.SmallFont != 0)
-                SendDlgItemMessage(window, CaptionId, 0x0030, state.SmallFont, 1);
-            if (state.SmallFont != 0)
-                SendDlgItemMessage(window, WizardFooter, 0x0030, state.SmallFont, 1);
-            if (state.PathFont != 0)
-                SendDlgItemMessage(window, WizardPath, 0x0030, state.PathFont, 1);
-            foreach (int id in new[] { AcceptId, DeclineId, SkipId, WizardBrowse })
-                if (state.ButtonFont != 0)
-                    SendDlgItemMessage(window, id, 0x0030, state.ButtonFont, 1);
-            for (int index = 0; index < 4; index++)
-                if (state.RailFont != 0)
-                    SendDlgItemMessage(window, WizardRail + index, 0x0030, state.RailFont, 1);
-            if (state.Icon != 0)
-            {
-                SendMessage(window, 0x0080, 0, state.Icon);
-            }
+            RefreshWizardDpi(window, state);
             SetWizardText(window, WizardPath, state.Directory);
             SendDlgItemMessage(window, WizardPath, 0x00C5, 32767, 0);
-            nint textMargin = (nint)Math.Max(4, (int)dpi * 6 / 96);
-            SendDlgItemMessage(window, WizardPath, 0x00D3, 3, textMargin | (textMargin << 16)); // EM_SETMARGINS
-            CenterPathText(window);
             for (int index = 0; index < state.Languages.Length; index++)
                 fixed (char* label = state.Languages[index].Label)
                     SendDlgItemMessage(window, WizardLanguage, 0x0143, 0, (nint)label); // CB_ADDSTRING
@@ -283,9 +238,23 @@ internal static unsafe partial class TextDialog
         if (pointer == 0)
             return 0;
         var data = (WizardState)GCHandle.FromIntPtr(pointer).Target!;
+        if (message == DpiChangedMessage)
+        {
+            PostMessage(window, RefreshDpiMessage, 0, 0);
+            return 0;
+        }
+        if (message == RefreshDpiMessage)
+        {
+            RefreshWizardDpi(window, data);
+            data.Layout?.Apply(window);
+            PositionWizardPage(window, data);
+            CenterPathText(window);
+            InvalidateRect(window, 0, true);
+            return 1;
+        }
         if (message == MinimumSizeMessage && data.Layout is { } layout)
         {
-            layout.SetMinimum(lParam);
+            layout.SetMinimum(window, lParam);
             SetWindowLongPtr(window, 0, 0); // DWLP_MSGRESULT
             return 1;
         }
@@ -616,6 +585,53 @@ internal static unsafe partial class TextDialog
                 SendDlgItemMessage(window, WizardPath, 0x00B1, 0, 0); // EM_SETSEL
         }
         InvalidateRect(window, 0, true);
+    }
+
+    private static void RefreshWizardDpi(nint window, WizardState state)
+    {
+        uint dpi = GetDpiForWindow(window);
+        string face = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
+        {
+            "zh" => "Microsoft YaHei UI",
+            "ja" => "Yu Gothic UI",
+            _ => "Segoe UI"
+        };
+        state.HeadingFont = ReplaceFont(state.HeadingFont, 16, 600, dpi, face);
+        state.ProductFont = ReplaceFont(state.ProductFont, 13, 600, dpi, face);
+        state.FinishFont = ReplaceFont(state.FinishFont, 15, 600, dpi, face);
+        state.BodyFont = ReplaceFont(state.BodyFont, 10, 400, dpi, face);
+        state.SmallFont = ReplaceFont(state.SmallFont, 9, 400, dpi, face);
+        state.RailFont = ReplaceFont(state.RailFont, 9, 400, dpi, face);
+        state.RailActiveFont = ReplaceFont(state.RailActiveFont, 9, 600, dpi, face);
+        state.ButtonFont = ReplaceFont(state.ButtonFont, 9, 400, dpi, face);
+        state.PathFont = ReplaceFont(state.PathFont, 10, 400, dpi, face);
+        if (state.HeadingFont != 0)
+            SendDlgItemMessage(window, WizardTitle, 0x0030, state.HeadingFont, 1);
+        if (state.FinishFont != 0)
+            SendDlgItemMessage(window, WizardFinishTitle, 0x0030, state.FinishFont, 1);
+        if (state.ProductFont != 0)
+            SendDlgItemMessage(window, ProductNameId, 0x0030, state.ProductFont, 1);
+        foreach (int id in new[] { WizardBody, WizardFinishBody, WizardHint, WizardDetail, WizardLaunch,
+                     WizardLanguageLabel, WizardLanguage })
+            if (state.BodyFont != 0)
+                SendDlgItemMessage(window, id, 0x0030, state.BodyFont, 1);
+        if (state.SmallFont != 0)
+            SendDlgItemMessage(window, CaptionId, 0x0030, state.SmallFont, 1);
+        if (state.SmallFont != 0)
+            SendDlgItemMessage(window, WizardFooter, 0x0030, state.SmallFont, 1);
+        if (state.PathFont != 0)
+            SendDlgItemMessage(window, WizardPath, 0x0030, state.PathFont, 1);
+        foreach (int id in new[] { AcceptId, DeclineId, SkipId, WizardBrowse })
+            if (state.ButtonFont != 0)
+                SendDlgItemMessage(window, id, 0x0030, state.ButtonFont, 1);
+        for (int index = 0; index < 4; index++)
+            if (state.RailFont != 0)
+                SendDlgItemMessage(window, WizardRail + index, 0x0030,
+                    index == state.Page ? state.RailActiveFont : state.RailFont, 1);
+        nint textMargin = (nint)Math.Max(4, (int)dpi * 6 / 96);
+        SendDlgItemMessage(window, WizardPath, 0x00D3, 3, textMargin | (textMargin << 16)); // EM_SETMARGINS
+        CenterPathText(window);
+        state.Icon = RefreshCaptionIcon(window, dpi, state.Icon);
     }
 
     private static void PositionWizardPage(nint window, WizardState state)
