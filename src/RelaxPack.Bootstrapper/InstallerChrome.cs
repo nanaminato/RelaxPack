@@ -8,9 +8,16 @@ internal static unsafe partial class TextDialog
     {
         if (context == 0)
             return;
-        var surface = Map(0, 0, 260, 196);
+        GetClientRect(window, out var surface);
+        var data = (DocumentData*)GetWindowLongPtr(window, 2 * sizeof(nint));
+        var (extraWidth, extraHeight) = data is not null && data->Layout != 0
+            ? ((DialogLayout)GCHandle.FromIntPtr(data->Layout).Target!).Extra(window) : (0, 0);
         var header = Map(0, 0, 260, 56);
         var divider = Map(18, 150, 242, 151);
+        header.Right = surface.Right;
+        divider.Right += extraWidth;
+        divider.Top += extraHeight;
+        divider.Bottom += extraHeight;
         int saved = SaveDC(context);
         if (saved == 0)
             return;
@@ -45,14 +52,13 @@ internal static unsafe partial class TextDialog
             FillRect(context, in divider, line);
             DeleteObject(line);
 
-            var data = (DocumentData*)GetWindowLongPtr(window, 2 * sizeof(nint));
             if (data is not null && data->SmallFont != 0)
             {
                 nint previousFont = SelectObject(context, data->SmallFont);
                 SetBkMode(context, 1);
                 SetTextColor(context, InstallerTheme.Muted);
                 var mapped = Map(18, 164, 84, 182);
-                var footer = new Rect(mapped.Left, mapped.Top, mapped.Right, mapped.Bottom);
+                var footer = new Rect(mapped.Left, mapped.Top + extraHeight, mapped.Right, mapped.Bottom + extraHeight);
                 fixed (char* text = "RelaxPack")
                     DrawText(context, text, 9, ref footer, 0x00008824); // left, vcenter, single line, no prefix
                 SelectObject(context, previousFont);

@@ -19,7 +19,7 @@ internal static unsafe partial class TextDialog
     private const int ChoiceResultBase = 1000;
 
     public static bool ShowLicense(string title, string text, string heading, string accept, string decline) =>
-        Show(title, text.ReplaceLineEndings("\r\n"), heading, accept, decline, null, fitText: false) == AcceptId;
+        Show(title, text.ReplaceLineEndings("\r\n"), heading, accept, decline, null) == AcceptId;
 
     public static bool ConfirmOperation(string title, string details, string heading, string action, string cancel) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, action, cancel, null, focusDecline: true) == AcceptId;
@@ -35,8 +35,8 @@ internal static unsafe partial class TextDialog
     public static bool OfferLaunch(string title, string details, string heading, string launch, string close) =>
         Show(title, details.ReplaceLineEndings("\r\n"), heading, launch, close, null, focusDecline: true) == AcceptId;
 
-    public static void Notify(string title, string heading, string details, string close) =>
-        Show(title, details.ReplaceLineEndings("\r\n"), heading, null, close, null, focusDecline: true);
+    public static void Notify(string title, string heading, string details, string close, nint owner = 0) =>
+        Show(title, details.ReplaceLineEndings("\r\n"), heading, null, close, null, focusDecline: true, owner: owner);
 
     public static bool ChooseComponent(string title, string details, string heading, string include, string skip,
         string cancel, bool selected) => Show(title, details.ReplaceLineEndings("\r\n"), heading, include, cancel,
@@ -72,9 +72,9 @@ internal static unsafe partial class TextDialog
 
     private static nint Show(string title, string text, string heading, string? accept, string decline, char[]? edited,
         nint choices = 0, int selected = 0, string? skip = null, bool includeByDefault = false, bool focusDecline = false,
-        bool fitText = true, bool language = false, string languageBody = "", string languageBrand = "", bool classicPicker = false)
+        bool language = false, string languageBody = "", string languageBrand = "", bool classicPicker = false, nint owner = 0)
     {
-        bool shortText = fitText && text.Length <= 320 && text.Count(character => character == '\n') <= 7;
+        bool shortText = text.Length <= 320 && text.Count(character => character == '\n') <= 7;
         byte[] template = BuildTemplate(title, heading, accept, decline, editable: edited is not null, choose: choices != 0,
             skip, includeByDefault, focusDecline, shortText, language, languageBody, languageBrand);
         fixed (char* content = text)
@@ -93,8 +93,8 @@ internal static unsafe partial class TextDialog
                 var documentData = new DocumentData((nint)content, text.Length, (nint)destination, edited?.Length ?? 0,
                     choices, selected, smallIcon, largeIcon, 0, 0, 0, 0,
                     focusDecline || accept is null ? DeclineId : !includeByDefault && skip is not null && edited is null ? SkipId : AcceptId,
-                    language, classicPicker);
-                nint result = DialogBoxIndirectParam(module, layout, 0, &HandleMessage, (nint)(&documentData));
+                    language, classicPicker, 0);
+                nint result = DialogBoxIndirectParam(module, layout, owner, &HandleMessage, (nint)(&documentData));
                 if (result == -1)
                     throw new IOException("Could not open the installer dialog.", new Win32Exception(Marshal.GetLastPInvokeError()));
                 if (result == -2)
@@ -113,7 +113,7 @@ internal static unsafe partial class TextDialog
 
     private record struct DocumentData(nint Contents, int Length, nint Destination, int Capacity, nint Choices,
         int Selected, nint SmallIcon, nint LargeIcon, nint HeadingFont, nint ProductFont, nint BodyFont, nint SmallFont,
-        ushort DefaultAction, bool Language, bool ClassicPicker);
+        ushort DefaultAction, bool Language, bool ClassicPicker, nint Layout);
 
     private static byte[] BuildTemplate(string title, string heading, string? accept, string decline, bool editable, bool choose,
         string? skip, bool includeByDefault, bool focusDecline, bool shortText, bool language, string languageBody,
@@ -123,8 +123,6 @@ internal static unsafe partial class TextDialog
         const uint centerWithFont = 0x0840; // DS_CENTER | DS_SETFONT
         const uint control = 0x50000000; // WS_CHILD | WS_VISIBLE
         const uint tabStop = 0x00010000;
-        const uint multilineReadOnlyEdit = 0x00000044; // ES_MULTILINE | ES_READONLY
-        const uint multilineReadOnlyScroll = 0x00200844; // WS_VSCROLL | ES_READONLY | ES_AUTOVSCROLL | ES_MULTILINE
         const uint pathEdit = 0x00000080; // ES_AUTOHSCROLL
         const uint clientEdge = 0x00000200;
         const ushort staticClass = 0x0082;
@@ -135,7 +133,7 @@ internal static unsafe partial class TextDialog
 
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
-        writer.Write(dialogStyle | centerWithFont);
+        writer.Write(dialogStyle | centerWithFont | ResizableDialog);
         writer.Write(0u);
 
         if (language)
@@ -190,7 +188,7 @@ internal static unsafe partial class TextDialog
         if (choose)
             Item(control | tabStop | dropDownList, 0, inset, contentTop, contentWidth, 104, DocumentId, comboBoxClass, "");
         else
-            Item(control | tabStop | (editable ? pathEdit : shortText ? multilineReadOnlyEdit : multilineReadOnlyScroll),
+            Item(control | tabStop | (editable ? pathEdit : WrappedMessage),
                 clientEdge, inset, contentTop, contentWidth, contentHeight, DocumentId, editClass, "");
         if (editable && skip is not null)
             ActionButton(control | tabStop, skipX, buttonY, skipWidth, SkipId, skip);
@@ -258,6 +256,26 @@ internal static unsafe partial class TextDialog
         const uint paint = 0x000F;
         const uint drawItem = 0x002B;
         int dialogUser = 2 * sizeof(nint); // DWLP_USER
+        if (message is ResizeMessage or MinimumSizeMessage)
+        {
+            var data = (DocumentData*)GetWindowLongPtr(window, dialogUser);
+            if (data is not null && data->Layout != 0)
+            {
+                var layout = (DialogLayout)GCHandle.FromIntPtr(data->Layout).Target!;
+                if (message == MinimumSizeMessage)
+                {
+                    layout.SetMinimum(lParam);
+                    SetWindowLongPtr(window, 0, 0);
+                    return 1;
+                }
+                if (wParam != 1)
+                {
+                    layout.Apply(window);
+                    InvalidateRect(window, 0, true);
+                }
+            }
+            return 0;
+        }
         if (message == drawItem && TryDrawAction(window, lParam))
             return 1;
         if (message == eraseBackground)
@@ -325,6 +343,16 @@ internal static unsafe partial class TextDialog
         {
             var data = *(DocumentData*)lParam;
             SetWindowLongPtr(window, dialogUser, lParam);
+            Anchor documentAnchor = Anchor.Width;
+            if (data.Capacity == 0 && data.Choices == 0)
+                documentAnchor |= Anchor.Height;
+            if (data.Choices != 0)
+                documentAnchor |= Anchor.Dropdown;
+            var layout = new DialogLayout(window, (DocumentId, documentAnchor),
+                (CaptionId, Anchor.Width), (ProductNameId, Anchor.Width), (LanguageBrandId, Anchor.Width),
+                (LanguageBodyId, Anchor.Width), (SkipId, Anchor.Bottom),
+                (AcceptId, Anchor.Right | Anchor.Bottom), (DeclineId, Anchor.Right | Anchor.Bottom));
+            ((DocumentData*)lParam)->Layout = GCHandle.ToIntPtr(GCHandle.Alloc(layout));
             const uint setDefaultId = 0x0401;
             SendMessage(window, setDefaultId, data.DefaultAction, 0);
             uint dpi = GetDpiForWindow(window);
@@ -395,9 +423,14 @@ internal static unsafe partial class TextDialog
         {
             var data = (DocumentData*)GetWindowLongPtr(window, dialogUser);
             if (data is not null)
+            {
                 foreach (nint font in new[] { data->HeadingFont, data->ProductFont, data->BodyFont, data->SmallFont })
                     if (font != 0)
                         DeleteObject(font);
+                if (data->Layout != 0)
+                    GCHandle.FromIntPtr(data->Layout).Free();
+                SetWindowLongPtr(window, dialogUser, 0);
+            }
             return 0;
         }
         if (message == close)

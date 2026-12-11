@@ -8,11 +8,18 @@ internal static unsafe partial class TextDialog
     {
         if (context == 0)
             return;
-        var surface = Map(0, 0, WizardWidth, WizardHeight);
+        GetClientRect(window, out var surface);
+        var (extraWidth, extraHeight) = state.Layout?.Extra(window) ?? (0, 0);
         var header = Map(0, 0, WizardWidth, 58);
         var rail = Map(0, 58, 90, 250);
         var railEdge = Map(89, 58, 90, 250);
         var footerEdge = Map(0, 250, WizardWidth, 251);
+        footerEdge.Top += extraHeight;
+        footerEdge.Bottom += extraHeight;
+        footerEdge.Right = surface.Right;
+        rail.Bottom += extraHeight;
+        railEdge.Bottom += extraHeight;
+        header.Right = surface.Right;
         int saved = SaveDC(context);
         if (saved == 0)
             return;
@@ -43,7 +50,7 @@ internal static unsafe partial class TextDialog
                 if (state.Upgrade is null)
                     DrawOptionsPage(window, context, state);
                 else
-                    DrawUpgradeProgress(window, context, state.DisplayedUpgradePercentage);
+                    DrawUpgradeProgress(window, context, state.DisplayedUpgradePercentage, extraWidth);
             }
             else if (state.Page == 3)
                 DrawFinishPage(window, context, state);
@@ -90,6 +97,9 @@ internal static unsafe partial class TextDialog
 
         var pill = new WizardRect(346, 18, 414, 36);
         Map(window, ref pill);
+        int extraWidth = state.Layout?.Extra(window).Width ?? 0;
+        pill.Left += extraWidth;
+        pill.Right += extraWidth;
         nint pillBrush = CreateSolidBrush(InstallerTheme.HeaderPill);
         nint pillPen = CreatePen(0, 1, InstallerTheme.HeaderPill);
         previousBrush = SelectObject(context, pillBrush);
@@ -100,7 +110,7 @@ internal static unsafe partial class TextDialog
         DeleteObject(pillBrush);
         DeleteObject(pillPen);
         DrawMappedText(window, context, "RELAXPACK", 346, 18, 414, 36, state.SmallFont,
-            InstallerTheme.Surface, 0x00000025); // center, vcenter, single line, no prefix
+            InstallerTheme.Surface, 0x00000025, moveRight: extraWidth); // center, vcenter, single line, no prefix
     }
 
     private static void DrawSteps(nint window, nint context, WizardState state)
@@ -159,25 +169,29 @@ internal static unsafe partial class TextDialog
     {
         var card = new WizardRect(114, 132, 414, 204);
         Map(window, ref card);
+        int extraWidth = state.Layout?.Extra(window).Width ?? 0;
+        card.Right += extraWidth;
         RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
         if (state.Upgrade is not null)
         {
             DrawMappedText(window, context, state.Catalog["selectDirectory"], 128, 143, 402, 163,
-                state.BodyFont, InstallerTheme.Secondary, 0x00000024);
+                state.BodyFont, InstallerTheme.Secondary, 0x00000024, growRight: extraWidth);
             DrawMappedText(window, context, state.Directory, 128, 163, 402, 188,
-                state.BodyFont, InstallerTheme.Ink, 0x00004024);
+                state.BodyFont, InstallerTheme.Ink, 0x00004024, growRight: extraWidth);
             return;
         }
         string version = $"{state.Catalog["wizardVersion"]} {state.Product.Version}   ·   {state.Catalog["publisher"]} {state.Product.Publisher}";
         string scope = $"{state.Catalog["currentUser"]}   ·   {state.Catalog["wizardPayload"]} {state.Bytes / 1048576d:N1} MiB";
-        DrawMappedText(window, context, version, 128, 138, 402, 158, state.BodyFont, InstallerTheme.Ink, 0x00000024);
-        DrawMappedText(window, context, scope, 128, 158, 402, 176, state.BodyFont, InstallerTheme.Secondary, 0x00000024);
+        DrawMappedText(window, context, version, 128, 138, 402, 158, state.BodyFont, InstallerTheme.Ink, 0x00000024, growRight: extraWidth);
+        DrawMappedText(window, context, scope, 128, 158, 402, 176, state.BodyFont, InstallerTheme.Secondary, 0x00000024, growRight: extraWidth);
     }
 
     private static void DrawLocationPage(nint window, nint context, WizardState state)
     {
         var field = new WizardRect(114, 131, 362, 151);
         Map(window, ref field);
+        int extraWidth = state.Layout?.Extra(window).Width ?? 0;
+        field.Right += extraWidth;
         int dpi = (int)GetDpiForWindow(window);
         bool focused = GetFocus() == GetDlgItem(window, WizardPath);
         nint border = CreateSolidBrush(focused ? InstallerTheme.Accent : InstallerTheme.BorderStrong);
@@ -186,6 +200,7 @@ internal static unsafe partial class TextDialog
 
         var card = new WizardRect(114, 172, 414, 214);
         Map(window, ref card);
+        card.Right += extraWidth;
         RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
         var badge = new WizardRect(124, 185, 140, 201);
         Map(window, ref badge);
@@ -206,15 +221,17 @@ internal static unsafe partial class TextDialog
             return;
         var card = new WizardRect(114, 136, 414, (short)(152 + state.Options.Length * 18));
         Map(window, ref card);
+        card.Right += state.Layout?.Extra(window).Width ?? 0;
         RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
     }
 
     private static WizardRect UpgradeTrack => new(114, 136, 414, 145);
 
-    private static void DrawUpgradeProgress(nint window, nint context, int percentage)
+    private static void DrawUpgradeProgress(nint window, nint context, int percentage, int extraWidth)
     {
         var track = UpgradeTrack;
         Map(window, ref track);
+        track.Right += extraWidth;
         int dpi = (int)GetDpiForWindow(window);
         RoundedPanel(context, track, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
         if (percentage <= 0)
@@ -230,6 +247,7 @@ internal static unsafe partial class TextDialog
         {
             var card = new WizardRect(114, 158, 414, 192);
             Map(window, ref card);
+            card.Right += state.Layout?.Extra(window).Width ?? 0;
             RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
         }
         bool information = state.Preview || failed;
@@ -277,11 +295,11 @@ internal static unsafe partial class TextDialog
     }
 
     private static void DrawMappedText(nint window, nint context, string value, int left, int top, int right, int bottom,
-        nint font, uint color, uint flags)
+        nint font, uint color, uint flags, int moveRight = 0, int growRight = 0)
     {
         var mapped = new WizardRect(left, top, right, bottom);
         Map(window, ref mapped);
-        var bounds = new Rect(mapped.Left, mapped.Top, mapped.Right, mapped.Bottom);
+        var bounds = new Rect(mapped.Left + moveRight, mapped.Top, mapped.Right + moveRight + growRight, mapped.Bottom);
         nint previous = font == 0 ? 0 : SelectObject(context, font);
         SetBkMode(context, 1);
         SetTextColor(context, color);

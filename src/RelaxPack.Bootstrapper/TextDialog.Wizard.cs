@@ -41,6 +41,7 @@ internal static unsafe partial class TextDialog
         public bool LaunchSelected;
         public bool LocationConflict;
         public WizardUpgrade? Upgrade;
+        public DialogLayout? Layout;
         public int DisplayedUpgradePercentage = -1;
         public int Page = complete ? 3 : 0;
         public nint Icon, HeadingFont, ProductFont, FinishFont, BodyFont, SmallFont, RailFont, ButtonFont, PathFont;
@@ -128,7 +129,7 @@ internal static unsafe partial class TextDialog
         const short width = WizardWidth, height = WizardHeight;
         using var buffer = new MemoryStream();
         using var writer = new BinaryWriter(buffer);
-        writer.Write(0x80C80840u);
+        writer.Write(0x80C80840u | ResizableDialog);
         writer.Write(0u);
         writer.Write((ushort)(21 + state.Options.Length));
         Box(0, 0, width, height);
@@ -152,7 +153,7 @@ internal static unsafe partial class TextDialog
         Item(control | tab | dropDownList, 0, 220, 176, 180, 120, WizardLanguage, combo, "");
         Item(control | noPrefix, 0, 114, 155, 300, 18, WizardDetail, text, "");
         Item(control | noPrefix, 0, 168, 78, 246, 28, WizardFinishTitle, text, "");
-        Item(control | noPrefix, 0, 168, 110, 246, 48, WizardFinishBody, text, "");
+        Item(control | tab | WrappedMessage, 0, 168, 110, 246, 48, WizardFinishBody, edit, "");
         Item(control | tab | 0x84, 0, 119, 133, 239, 16, WizardPath, edit, "");
         Item(control | tab | ownerDraw, 0, 368, 131, 46, WizardButtonHeight, WizardBrowse, button, state.Catalog["wizardBrowse"]);
         Item(control | tab | ownerDraw, 0, 126, 168, 276, 16, WizardLaunch, button, state.Catalog["launchInstalled"]);
@@ -252,6 +253,19 @@ internal static unsafe partial class TextDialog
                 SendDlgItemMessage(window, WizardLanguage, 0x014E, languageIndex, 0); // CB_SETCURSEL
             for (int index = 0; index < state.Options.Length; index++)
                 SendDlgItemMessage(window, WizardOptionBase + index, 0x00F1, state.Selected[index] ? 1 : 0, 0);
+            var anchors = new List<(int, Anchor)>
+            {
+                (ProductNameId, Anchor.Width), (CaptionId, Anchor.Width),
+                (WizardTitle, Anchor.Width), (WizardBody, Anchor.Width),
+                (WizardHint, Anchor.Width), (WizardDetail, Anchor.Width),
+                (WizardFinishTitle, Anchor.Width), (WizardPath, Anchor.Width),
+                (WizardBrowse, Anchor.Right), (WizardLanguage, Anchor.Width | Anchor.Dropdown),
+                (WizardLaunch, Anchor.Width), (WizardFooter, Anchor.Bottom),
+                (SkipId, Anchor.Right | Anchor.Bottom), (DeclineId, Anchor.Right | Anchor.Bottom)
+            };
+            for (int index = 0; index < state.Options.Length; index++)
+                anchors.Add((WizardOptionBase + index, Anchor.Width));
+            state.Layout = new DialogLayout(window, [.. anchors]);
             RenderWizardPage(window, state);
             return 0;
         }
@@ -260,6 +274,20 @@ internal static unsafe partial class TextDialog
         if (pointer == 0)
             return 0;
         var data = (WizardState)GCHandle.FromIntPtr(pointer).Target!;
+        if (message == MinimumSizeMessage && data.Layout is { } layout)
+        {
+            layout.SetMinimum(lParam);
+            SetWindowLongPtr(window, 0, 0); // DWLP_MSGRESULT
+            return 1;
+        }
+        if (message == ResizeMessage && wParam != 1 && data.Layout is { } resized)
+        {
+            resized.Apply(window);
+            PositionWizardPage(window, data);
+            CenterPathText(window);
+            InvalidateRect(window, 0, true);
+            return 0;
+        }
         if (message == 0x0113 && wParam == UpgradeTimer && data.Page == 2 && data.Upgrade is { } upgrade)
         {
             UpdateUpgradePage(window, data, upgrade);
@@ -302,6 +330,13 @@ internal static unsafe partial class TextDialog
                     : step < data.Page ? InstallerTheme.Ink : InstallerTheme.Muted);
                 return GetStockObject(5);
             }
+            if (id == WizardFinishBody)
+            {
+                SetBkMode(wParam, 2);
+                SetBkColor(wParam, InstallerTheme.Surface);
+                SetTextColor(wParam, InstallerTheme.Secondary);
+                return data.BodyBrush;
+            }
             if (id == WizardDetail)
             {
                 // This label updates in place when the target drive changes.
@@ -321,7 +356,7 @@ internal static unsafe partial class TextDialog
             SetTextColor(wParam, id switch
             {
                 WizardTitle or WizardFinishTitle => InstallerTheme.Ink,
-                WizardBody or WizardFinishBody or WizardLanguageLabel => InstallerTheme.Secondary,
+                WizardBody or WizardLanguageLabel => InstallerTheme.Secondary,
                 WizardFooter => InstallerTheme.Muted,
                 _ => InstallerTheme.Ink
             });
@@ -359,6 +394,7 @@ internal static unsafe partial class TextDialog
         {
             var border = new WizardRect(114, 131, 362, 151);
             MapDialogRect(window, ref border);
+            border.Right += data.Layout?.Extra(window).Width ?? 0;
             InvalidateWizardArea(window, in border, false);
             return 0;
         }
@@ -459,8 +495,8 @@ internal static unsafe partial class TextDialog
         }
         catch (Exception error)
         {
-            SetWizardText(window, WizardDetail, error.Message);
-            ToggleWizardControl(window, WizardDetail, true);
+            try { Notify(data.Title, data.Catalog["failed"], error.Message, data.Catalog["closeButton"], owner: window); }
+            catch (IOException) { InstallerDialogs.Show(data.Title, error.Message, failed: true); }
             return 1;
         }
     }
@@ -508,7 +544,8 @@ internal static unsafe partial class TextDialog
         });
         SetWizardText(window, WizardFinishTitle, state.Upgrade?.Failure is not null ? catalog["failed"]
             : state.Preview ? catalog["previewTitle"] : catalog.Format("wizardFinishedTitle", state.Product.Name));
-        SetWizardText(window, WizardFinishBody, state.Upgrade?.Failure ?? catalog[state.Preview ? "previewComplete" : "complete"]);
+        SetWizardText(window, WizardFinishBody,
+            (state.Upgrade?.Failure ?? catalog[state.Preview ? "previewComplete" : "complete"]).ReplaceLineEndings("\r\n"));
         ToggleWizardControl(window, WizardTitle, state.Page != 3);
         ToggleWizardControl(window, WizardBody, state.Page != 3);
         ToggleWizardControl(window, WizardFinishTitle, state.Page == 3);
@@ -541,11 +578,7 @@ internal static unsafe partial class TextDialog
         ToggleWizardControl(window, AcceptId, !isUpgrade || state.Page != 2);
         for (int index = 0; index < state.Options.Length; index++)
             ToggleWizardControl(window, WizardOptionBase + index, state.Page == 2);
-        short acceptLeft = state.Page == 3 ? FooterRightLeft : FooterNextLeft;
-        var primary = new WizardRect(acceptLeft, FooterButtonTop, acceptLeft + FooterButtonWidth, FooterButtonTop + WizardButtonHeight);
-        MapDialogRect(window, ref primary);
-        SetWindowPos(GetDlgItem(window, AcceptId), 0, primary.Left, primary.Top,
-            primary.Right - primary.Left, primary.Bottom - primary.Top, 0x0014); // SWP_NOACTIVATE | SWP_NOZORDER
+        PositionWizardPage(window, state);
         SendMessage(window, 0x0401, AcceptId, 0);
         if (moveFocus)
         {
@@ -554,6 +587,21 @@ internal static unsafe partial class TextDialog
                 SendDlgItemMessage(window, WizardPath, 0x00B1, 0, 0); // EM_SETSEL
         }
         InvalidateRect(window, 0, true);
+    }
+
+    private static void PositionWizardPage(nint window, WizardState state)
+    {
+        var (extraWidth, extraHeight) = state.Layout?.Extra(window) ?? (0, 0);
+        int acceptLeft = state.Page == 3 ? FooterRightLeft : FooterNextLeft;
+        var primary = new WizardRect(acceptLeft, FooterButtonTop, acceptLeft + FooterButtonWidth, FooterButtonTop + WizardButtonHeight);
+        MapDialogRect(window, ref primary);
+        SetWindowPos(GetDlgItem(window, AcceptId), 0, primary.Left + extraWidth, primary.Top + extraHeight,
+            primary.Right - primary.Left, primary.Bottom - primary.Top, 0x0014);
+        var message = new WizardRect(168, 110, 414, state.Upgrade?.Failure is not null ? 242 : 158);
+        MapDialogRect(window, ref message);
+        int bodyHeight = message.Bottom - message.Top + (state.Upgrade?.Failure is not null ? extraHeight : 0);
+        SetWindowPos(GetDlgItem(window, WizardFinishBody), 0, message.Left, message.Top,
+            message.Right - message.Left + extraWidth, bodyHeight, 0x0014);
     }
 
     private static string ReadWizardPath(nint window, string fallback)

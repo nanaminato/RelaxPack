@@ -89,6 +89,7 @@ internal static unsafe partial class TextDialog
         SetWizardText(window, WizardDetail, percent < 0 ? "" : $"{percent}%");
         var track = UpgradeTrack;
         Map(window, ref track);
+        track.Right += state.Layout?.Extra(window).Width ?? 0;
         InvalidateWizardArea(window, in track, false);
     }
 
