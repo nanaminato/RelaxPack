@@ -8,52 +8,67 @@ internal static unsafe partial class TextDialog
     {
         if (context == 0)
             return;
+        var theme = state.Theme;
+        int dpi = Math.Max(96, (int)GetDpiForWindow(window));
         GetClientRect(window, out var surface);
         var (extraWidth, extraHeight) = state.Layout?.Extra(window) ?? (0, 0);
-        var header = Map(0, 0, WizardWidth, 58);
-        var rail = Map(0, 58, 90, 250);
-        var railEdge = Map(89, 58, 90, 250);
-        var footerEdge = Map(0, 250, WizardWidth, 251);
+
+        var contentSheet = Map(96, 48, WizardWidth, 256);
+        contentSheet.Right = surface.Right;
+        contentSheet.Bottom += extraHeight;
+
+        var footerEdge = Map(0, 256, WizardWidth, 257);
         footerEdge.Top += extraHeight;
         footerEdge.Bottom += extraHeight;
         footerEdge.Right = surface.Right;
-        rail.Bottom += extraHeight;
-        railEdge.Bottom += extraHeight;
-        header.Right = surface.Right;
+
         int saved = SaveDC(context);
         if (saved == 0)
             return;
         try
         {
-            Fill(surface, InstallerTheme.Surface);
-            Fill(rail, InstallerTheme.Canvas);
-            Fill(railEdge, InstallerTheme.Border);
-            Fill(footerEdge, InstallerTheme.Border);
+            // Base Mica-style neutral backdrop across header, navigation rail, and footer.
+            Fill(surface, theme.Backdrop);
 
-            var vertices = stackalloc GradientVertex[]
+            // Signature Windows 11 Settings rounded top-left elevated content sheet.
+            int sheetSaved = SaveDC(context);
+            if (sheetSaved != 0)
             {
-                new(header.Left, header.Top, 0x1700, 0x3700, 0x8a00, 0),
-                new(header.Right, header.Bottom, 0x2500, 0x6300, 0xeb00, 0)
-            };
-            var mesh = new GradientRectangle(0, 1);
-            GradientFill(context, vertices, 2, in mesh, 1, 0);
+                IntersectClipRect(context, contentSheet.Left, contentSheet.Top, contentSheet.Right, contentSheet.Bottom);
+                int sheetRadius = Math.Max(8, dpi * 10 / 96);
+                nint layerBrush = CreateSolidBrush(theme.Layer);
+                nint borderPen = CreatePen(0, 1, theme.Border);
+                nint prevBrush = SelectObject(context, layerBrush);
+                nint prevPen = SelectObject(context, borderPen);
+                RoundRect(context, contentSheet.Left, contentSheet.Top,
+                    contentSheet.Right + sheetRadius, contentSheet.Bottom + sheetRadius,
+                    sheetRadius * 2, sheetRadius * 2);
+                SelectObject(context, prevBrush);
+                SelectObject(context, prevPen);
+                DeleteObject(layerBrush);
+                DeleteObject(borderPen);
+                RestoreDC(context, sheetSaved);
+            }
+
+            // Footer hairline divider.
+            Fill(footerEdge, theme.Border);
 
             DrawHeader(window, context, state);
-            DrawSteps(window, context, state);
+            DrawSteps(window, context, state, dpi);
 
             if (state.Page == 0)
-                DrawWelcomeSummary(window, context, state);
+                DrawWelcomeSummary(window, context, state, dpi);
             else if (state.Page == 1)
-                DrawLocationPage(window, context, state);
+                DrawLocationPage(window, context, state, dpi);
             else if (state.Page == 2)
             {
                 if (state.Upgrade is null)
-                    DrawOptionsPage(window, context, state);
+                    DrawOptionsPage(window, context, state, dpi);
                 else
-                    DrawUpgradeProgress(window, context, state.DisplayedUpgradePercentage, extraWidth);
+                    DrawUpgradeProgress(window, context, state, dpi, extraWidth);
             }
             else if (state.Page == 3)
-                DrawFinishPage(window, context, state);
+                DrawFinishPage(window, context, state, dpi);
         }
         finally { RestoreDC(context, saved); }
 
@@ -70,212 +85,238 @@ internal static unsafe partial class TextDialog
             FillRect(context, in bounds, brush);
             DeleteObject(brush);
         }
-
     }
 
     private static void DrawHeader(nint window, nint context, WizardState state)
     {
-        int dpi = (int)GetDpiForWindow(window);
-        var tile = new WizardRect(18, 11, 54, 47);
-        Map(window, ref tile);
-        nint tileBrush = CreateSolidBrush(InstallerTheme.Surface);
-        nint tilePen = CreatePen(0, 1, InstallerTheme.Surface);
-        nint previousBrush = SelectObject(context, tileBrush), previousPen = SelectObject(context, tilePen);
-        RoundRect(context, tile.Left, tile.Top, tile.Right, tile.Bottom, dpi * 8 / 96, dpi * 8 / 96);
-        SelectObject(context, previousBrush);
-        SelectObject(context, previousPen);
-        DeleteObject(tileBrush);
-        DeleteObject(tilePen);
-        if (state.Icon != 0)
-        {
-            var icon = new WizardRect(21, 14, 51, 44);
-            Map(window, ref icon);
-            int size = Math.Min(icon.Right - icon.Left, icon.Bottom - icon.Top);
-            DrawIconEx(context, (icon.Left + icon.Right - size) / 2, (icon.Top + icon.Bottom - size) / 2,
-                state.Icon, size, size, 0, 0, 3);
-        }
-
-        var pill = new WizardRect(346, 18, 414, 36);
-        Map(window, ref pill);
-        int extraWidth = state.Layout?.Extra(window).Width ?? 0;
-        pill.Left += extraWidth;
-        pill.Right += extraWidth;
-        nint pillBrush = CreateSolidBrush(InstallerTheme.HeaderPill);
-        nint pillPen = CreatePen(0, 1, InstallerTheme.HeaderPill);
-        previousBrush = SelectObject(context, pillBrush);
-        previousPen = SelectObject(context, pillPen);
-        RoundRect(context, pill.Left, pill.Top, pill.Right, pill.Bottom, dpi * 9 / 96, dpi * 9 / 96);
-        SelectObject(context, previousBrush);
-        SelectObject(context, previousPen);
-        DeleteObject(pillBrush);
-        DeleteObject(pillPen);
-        DrawMappedText(window, context, "RELAXPACK", 346, 18, 414, 36, state.SmallFont,
-            InstallerTheme.Surface, 0x00000025, moveRight: extraWidth); // center, vcenter, single line, no prefix
+        if (state.Icon == 0)
+            return;
+        var icon = new WizardRect(16, 9, 44, 37);
+        Map(window, ref icon);
+        int size = Math.Min(icon.Right - icon.Left, icon.Bottom - icon.Top);
+        DrawIconEx(context, (icon.Left + icon.Right - size) / 2, (icon.Top + icon.Bottom - size) / 2,
+            state.Icon, size, size, 0, 0, 3);
     }
 
-    private static void DrawSteps(nint window, nint context, WizardState state)
+    private static void DrawSteps(nint window, nint context, WizardState state, int dpi)
     {
+        var theme = state.Theme;
         for (int step = 0; step < 4; step++)
         {
-            int center = 83 + step * 34;
-            if (step < 3)
-            {
-                var line = new WizardRect(20, center + 8, 20, center + 26);
-                Map(window, ref line);
-                uint color = step < state.Page ? InstallerTheme.Accent : InstallerTheme.BorderStrong;
-                using var _ = new PenScope(context, color, 2, (int)GetDpiForWindow(window));
-                MoveToEx(context, line.Left, line.Top, 0);
-                LineTo(context, line.Right, line.Bottom);
-            }
+            int top = 60 + step * 28;
+            int center = top + 12;
+
+            // WinUI 3 NavigationView selected pill + left vertical accent bar.
             if (step == state.Page)
             {
-                var pill = new WizardRect(6, center - 13, 84, center + 13);
+                var pill = new WizardRect(8, top, 90, top + 24);
                 Map(window, ref pill);
-                nint brush = CreateSolidBrush(InstallerTheme.AccentSoft);
-                nint pen = CreatePen(0, 1, InstallerTheme.AccentSoft);
-                nint previousBrush = SelectObject(context, brush), previousPen = SelectObject(context, pen);
-                RoundRect(context, pill.Left, pill.Top, pill.Right, pill.Bottom,
-                    (int)GetDpiForWindow(window) * 7 / 96, (int)GetDpiForWindow(window) * 7 / 96);
-                SelectObject(context, previousBrush);
-                SelectObject(context, previousPen);
+                int pillRadius = Math.Max(4, dpi * 5 / 96);
+                nint brush = CreateSolidBrush(theme.NavSelected);
+                nint pen = CreatePen(0, 1, theme.NavSelected);
+                nint prevB = SelectObject(context, brush), prevP = SelectObject(context, pen);
+                RoundRect(context, pill.Left, pill.Top, pill.Right, pill.Bottom, pillRadius, pillRadius);
+                SelectObject(context, prevB);
+                SelectObject(context, prevP);
                 DeleteObject(brush);
                 DeleteObject(pen);
+
+                // Signature 3px Fluent vertical accent indicator pill.
+                int barWidth = Math.Max(3, dpi * 3 / 96);
+                int barHeight = Math.Max(14, (pill.Bottom - pill.Top) * 52 / 100);
+                int barTop = pill.Top + (pill.Bottom - pill.Top - barHeight) / 2;
+                nint barBrush = CreateSolidBrush(theme.Accent);
+                nint barPen = CreatePen(0, 1, theme.Accent);
+                prevB = SelectObject(context, barBrush);
+                prevP = SelectObject(context, barPen);
+                RoundRect(context, pill.Left + 1, barTop, pill.Left + 1 + barWidth, barTop + barHeight, barWidth, barWidth);
+                SelectObject(context, prevB);
+                SelectObject(context, prevP);
+                DeleteObject(barBrush);
+                DeleteObject(barPen);
             }
-            var circle = new WizardRect(12, center - 8, 28, center + 8);
-            Map(window, ref circle);
+
             if (step < state.Page)
             {
-                CircleMapped(context, circle, InstallerTheme.Accent, InstallerTheme.Accent);
+                // Completed step: crisp accent checkmark.
                 var first = new WizardRect(16, center, 19, center + 3);
-                var second = new WizardRect(19, center + 3, 24, center - 3);
+                var second = new WizardRect(19, center + 3, 25, center - 3);
                 Map(window, ref first);
                 Map(window, ref second);
-                using var pen = new PenScope(context, InstallerTheme.Surface, 2, (int)GetDpiForWindow(window));
+                using var pen = new PenScope(context, theme.Accent, 2, dpi);
                 MoveToEx(context, first.Left, first.Top, 0);
                 LineTo(context, second.Left, second.Top);
                 LineTo(context, second.Right, second.Bottom);
             }
+            else if (step == state.Page)
+            {
+                // Active step: clean accent dot.
+                var dot = new WizardRect(18, center - 3, 24, center + 3);
+                Map(window, ref dot);
+                CircleMapped(context, dot, theme.Accent, theme.Accent);
+            }
             else
             {
-                CircleMapped(context, circle, step == state.Page ? InstallerTheme.Accent : InstallerTheme.Surface,
-                    step == state.Page ? InstallerTheme.Accent : InstallerTheme.BorderStrong);
-                DrawMappedText(window, context, (step + 1).ToString(), 12, center - 8, 28, center + 8,
-                    state.SmallFont, step == state.Page ? InstallerTheme.Surface : InstallerTheme.Muted, 0x00000025);
+                // Upcoming step: subtle muted number.
+                DrawMappedText(window, context, (step + 1).ToString(), 15, top, 27, top + 24,
+                    state.SmallFont, theme.Muted, 0x00000025);
             }
         }
     }
 
-    private static void DrawWelcomeSummary(nint window, nint context, WizardState state)
+    private static void DrawWelcomeSummary(nint window, nint context, WizardState state, int dpi)
     {
-        var card = new WizardRect(114, 132, 414, 204);
+        var theme = state.Theme;
+        bool isUpgrade = state.Upgrade is not null;
+        var card = new WizardRect(114, 130, 422, isUpgrade ? 194 : 208);
         Map(window, ref card);
         int extraWidth = state.Layout?.Extra(window).Width ?? 0;
         card.Right += extraWidth;
-        RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
-        if (state.Upgrade is not null)
+        RoundedPanel(context, card, theme.Card, theme.Border, dpi, radiusPx: 6);
+
+        if (isUpgrade)
         {
-            DrawMappedText(window, context, state.Catalog["selectDirectory"], 128, 143, 402, 163,
-                state.BodyFont, InstallerTheme.Secondary, 0x00000024, growRight: extraWidth);
-            DrawMappedText(window, context, state.Directory, 128, 163, 402, 188,
-                state.BodyFont, InstallerTheme.Ink, 0x00004024, growRight: extraWidth);
+            DrawMappedText(window, context, state.Catalog["selectDirectory"], 128, 140, 408, 158,
+                state.BodyFont, theme.Secondary, 0x00000024, growRight: extraWidth);
+            DrawMappedText(window, context, state.Directory, 128, 160, 408, 184,
+                state.BodyFont, theme.Ink, 0x00004024, growRight: extraWidth);
             return;
         }
+
         string version = $"{state.Catalog["wizardVersion"]} {state.Product.Version}   ·   {state.Catalog["publisher"]} {state.Product.Publisher}";
         string scope = $"{state.Catalog["currentUser"]}   ·   {state.Catalog["wizardPayload"]} {state.Bytes / 1048576d:N1} MiB";
-        DrawMappedText(window, context, version, 128, 138, 402, 158, state.BodyFont, InstallerTheme.Ink, 0x00000024, growRight: extraWidth);
-        DrawMappedText(window, context, scope, 128, 158, 402, 176, state.BodyFont, InstallerTheme.Secondary, 0x00000024, growRight: extraWidth);
+        DrawMappedText(window, context, version, 128, 136, 408, 154, state.BodyFont, theme.Ink, 0x00000024, growRight: extraWidth);
+        DrawMappedText(window, context, scope, 128, 154, 408, 170, state.SmallFont, theme.Secondary, 0x00000024, growRight: extraWidth);
+
+        // Subtle card section divider above the language selector row.
+        var divider = new WizardRect(126, 174, 410, 175);
+        Map(window, ref divider);
+        divider.Right += extraWidth;
+        nint dividerBrush = CreateSolidBrush(theme.Border);
+        FillRect(context, in divider, dividerBrush);
+        DeleteObject(dividerBrush);
     }
 
-    private static void DrawLocationPage(nint window, nint context, WizardState state)
+    private static void DrawLocationPage(nint window, nint context, WizardState state, int dpi)
     {
-        var field = new WizardRect(114, 131, 362, 151);
-        Map(window, ref field);
+        var theme = state.Theme;
         int extraWidth = state.Layout?.Extra(window).Width ?? 0;
-        field.Right += extraWidth;
-        int dpi = (int)GetDpiForWindow(window);
-        bool focused = GetFocus() == GetDlgItem(window, WizardPath);
-        nint border = CreateSolidBrush(focused ? InstallerTheme.Accent : InstallerTheme.BorderStrong);
-        FrameRect(context, in field, border);
-        DeleteObject(border);
 
-        var card = new WizardRect(114, 172, 414, 214);
+        // Fluent 2 TextBox container with bottom accent bar.
+        var field = new WizardRect(114, 128, 362, 149);
+        Map(window, ref field);
+        field.Right += extraWidth;
+        bool focused = GetFocus() == GetDlgItem(window, WizardPath);
+        DrawFluentInputFrame(context, field, theme, dpi, focused);
+
+        // Fluent 2 InfoBar (informational or caution on directory conflict).
+        var card = new WizardRect(114, 178, 422, 218);
         Map(window, ref card);
         card.Right += extraWidth;
-        RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
-        var badge = new WizardRect(124, 185, 140, 201);
+        bool conflict = state.LocationConflict;
+        RoundedPanel(context, card,
+            conflict ? theme.CautionSoft : theme.InfoFill,
+            conflict ? theme.Caution : theme.Border, dpi, radiusPx: 5);
+
+        var badge = new WizardRect(126, 191, 140, 205);
         Map(window, ref badge);
-        CircleMapped(context, badge, InstallerTheme.Accent, InstallerTheme.Accent);
-        var dot = new WizardRect(131, 188, 133, 190);
-        Map(window, ref dot);
-        CircleMapped(context, dot, InstallerTheme.Surface, InstallerTheme.Surface);
-        var stem = new WizardRect(132, 192, 132, 198);
-        Map(window, ref stem);
-        using var pen = new PenScope(context, InstallerTheme.Surface, 2, dpi);
-        MoveToEx(context, stem.Left, stem.Top, 0);
-        LineTo(context, stem.Right, stem.Bottom);
+        uint badgeColor = conflict ? theme.Caution : theme.Accent;
+        CircleMapped(context, badge, badgeColor, badgeColor);
+        DrawMappedText(window, context, conflict ? "!" : "i", 126, 191, 140, 205,
+            state.SmallFont, theme.OnAccent, 0x00000025);
     }
 
-    private static void DrawOptionsPage(nint window, nint context, WizardState state)
+    private static void DrawOptionsPage(nint window, nint context, WizardState state, int dpi)
     {
         if (state.Options.Length == 0)
             return;
-        var card = new WizardRect(114, 136, 414, (short)(152 + state.Options.Length * 18));
+        var theme = state.Theme;
+        var card = new WizardRect(114, 130, 422, (short)(146 + state.Options.Length * 22));
         Map(window, ref card);
         card.Right += state.Layout?.Extra(window).Width ?? 0;
-        RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
+        RoundedPanel(context, card, theme.Card, theme.Border, dpi, radiusPx: 6);
     }
 
-    private static WizardRect UpgradeTrack => new(114, 136, 414, 145);
+    private static WizardRect UpgradeTrack => new(114, 138, 422, 142);
 
-    private static void DrawUpgradeProgress(nint window, nint context, int percentage, int extraWidth)
+    private static void DrawUpgradeProgress(nint window, nint context, WizardState state, int dpi, int extraWidth)
     {
+        var theme = state.Theme;
         var track = UpgradeTrack;
         Map(window, ref track);
         track.Right += extraWidth;
-        int dpi = (int)GetDpiForWindow(window);
-        RoundedPanel(context, track, InstallerTheme.Canvas, InstallerTheme.Border, dpi);
-        if (percentage <= 0)
+        int radius = Math.Max(3, (track.Bottom - track.Top) / 2);
+        RoundedPanel(context, track, theme.Track, theme.Track, dpi, radiusPx: radius);
+        if (state.DisplayedUpgradePercentage <= 0)
             return;
-        track.Right = track.Left + (track.Right - track.Left) * percentage / 100;
-        RoundedPanel(context, track, InstallerTheme.Accent, InstallerTheme.Accent, dpi);
+        track.Right = track.Left + (track.Right - track.Left) * state.DisplayedUpgradePercentage / 100;
+        if (track.Right > track.Left)
+            RoundedPanel(context, track, theme.Accent, theme.Accent, dpi, radiusPx: radius);
     }
 
-    private static void DrawFinishPage(nint window, nint context, WizardState state)
+    private static void DrawFinishPage(nint window, nint context, WizardState state, int dpi)
     {
+        var theme = state.Theme;
         bool failed = state.Upgrade?.Failure is not null;
         if (state.CanLaunch && !failed)
         {
-            var card = new WizardRect(114, 158, 414, 192);
+            var card = new WizardRect(114, 156, 422, 190);
             Map(window, ref card);
             card.Right += state.Layout?.Extra(window).Width ?? 0;
-            RoundedPanel(context, card, InstallerTheme.Canvas, InstallerTheme.Border, (int)GetDpiForWindow(window));
+            RoundedPanel(context, card, theme.Card, theme.Border, dpi, radiusPx: 6);
         }
-        bool information = state.Preview || failed;
-        uint fill = information ? InstallerTheme.AccentSoft : InstallerTheme.SuccessSoft;
-        uint ink = information ? InstallerTheme.Accent : InstallerTheme.Success;
-        var circle = new WizardRect(114, 76, 154, 116);
+
+        uint fill = failed ? theme.CautionSoft : state.Preview ? theme.InfoFill : theme.SuccessSoft;
+        uint ink = failed ? theme.Caution : state.Preview ? theme.Accent : theme.Success;
+        var circle = new WizardRect(114, 68, 148, 102);
         Map(window, ref circle);
         CircleMapped(context, circle, fill, fill);
-        if (information)
-            DrawMappedText(window, context, failed ? "!" : "i", 114, 76, 154, 116, state.HeadingFont, ink, 0x00000025);
+
+        if (failed || state.Preview)
+        {
+            DrawMappedText(window, context, failed ? "!" : "i", 114, 68, 148, 102,
+                state.HeadingFont, ink, 0x00000025);
+        }
         else
         {
-            var first = new WizardRect(124, 97, 131, 104);
-            var second = new WizardRect(131, 104, 143, 90);
+            var first = new WizardRect(123, 86, 129, 92);
+            var second = new WizardRect(129, 92, 139, 80);
             Map(window, ref first);
             Map(window, ref second);
-            using var pen = new PenScope(context, ink, 3, (int)GetDpiForWindow(window));
+            using var pen = new PenScope(context, ink, 2, dpi);
             MoveToEx(context, first.Left, first.Top, 0);
             LineTo(context, second.Left, second.Top);
             LineTo(context, second.Right, second.Bottom);
         }
     }
 
-    private static void RoundedPanel(nint context, WizardRect bounds, uint fill, uint border, int dpi)
+    private static void DrawFluentInputFrame(nint context, WizardRect bounds, InstallerTheme.Palette theme, int dpi, bool focused)
+    {
+        int radius = Math.Max(4, dpi * 5 / 96);
+        nint brush = CreateSolidBrush(theme.Card);
+        nint pen = CreatePen(0, 1, theme.ControlBorder);
+        nint prevB = SelectObject(context, brush);
+        nint prevP = SelectObject(context, pen);
+        RoundRect(context, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, radius, radius);
+        SelectObject(context, prevB);
+        SelectObject(context, prevP);
+        DeleteObject(brush);
+        DeleteObject(pen);
+
+        // Signature Fluent 2 bottom accent line (1px muted at rest, 2px Accent when focused).
+        int inset = Math.Max(2, radius / 2);
+        int thickness = focused ? Math.Max(2, dpi * 2 / 96) : Math.Max(1, dpi / 96);
+        var accentBar = new WizardRect(bounds.Left + inset, bounds.Bottom - thickness, bounds.Right - inset, bounds.Bottom);
+        nint accentBrush = CreateSolidBrush(focused ? theme.Accent : theme.InputRestBottom);
+        FillRect(context, in accentBar, accentBrush);
+        DeleteObject(accentBrush);
+    }
+
+    private static void RoundedPanel(nint context, WizardRect bounds, uint fill, uint border, int dpi, int radiusPx = 6)
     {
         nint brush = CreateSolidBrush(fill), pen = CreatePen(0, 1, border);
         nint previousBrush = SelectObject(context, brush), previousPen = SelectObject(context, pen);
-        int radius = Math.Max(6, dpi * 8 / 96);
+        int radius = Math.Max(4, dpi * radiusPx / 96);
         RoundRect(context, bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, radius, radius);
         SelectObject(context, previousBrush);
         SelectObject(context, previousPen);
@@ -311,12 +352,6 @@ internal static unsafe partial class TextDialog
 
     private static void Map(nint window, ref WizardRect rectangle) => MapDialogRect(window, ref rectangle);
 
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct GradientVertex(int X, int Y, ushort Red, ushort Green, ushort Blue, ushort Alpha);
-
-    [StructLayout(LayoutKind.Sequential)]
-    private readonly record struct GradientRectangle(uint First, uint Second);
-
     private sealed class PenScope : IDisposable
     {
         private readonly nint context;
@@ -338,12 +373,8 @@ internal static unsafe partial class TextDialog
     [LibraryImport("user32.dll")]
     private static partial nint GetFocus();
 
-    [LibraryImport("user32.dll")]
-    private static partial int FrameRect(nint context, in WizardRect bounds, nint brush);
-
-    [LibraryImport("msimg32.dll")]
-    private static partial int GradientFill(nint context, GradientVertex* vertices, uint vertexCount,
-        in GradientRectangle mesh, uint meshCount, uint mode);
+    [LibraryImport("gdi32.dll")]
+    private static partial int IntersectClipRect(nint context, int left, int top, int right, int bottom);
 
     [LibraryImport("user32.dll")]
     private static partial int DrawIconEx(nint context, int x, int y, nint icon, int width, int height,

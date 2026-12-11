@@ -13,14 +13,14 @@ internal static unsafe partial class TextDialog
     }
     internal sealed record WizardSelection(string Directory, string[]? Components, string Language);
     internal sealed record LanguageChoice(string Tag, string Label);
-    private const short FooterButtonWidth = 46, WizardButtonHeight = 20, FooterButtonTop = 261;
-    private const short FooterBackLeft = 262, FooterNextLeft = 315, FooterRightLeft = 368;
+    private const short FooterButtonWidth = 52, WizardButtonHeight = 20, FooterButtonTop = 266;
+    private const short FooterBackLeft = 254, FooterNextLeft = 312, FooterRightLeft = 370;
     private const ushort WizardPath = 200, WizardBrowse = 201, WizardLaunch = 202, WizardLanguage = 205;
     private const ushort WizardTitle = 210, WizardBody = 211, WizardDetail = 212, WizardRail = 220, WizardOptionBase = 240;
     private const ushort WizardFinishTitle = 213, WizardFinishBody = 214, WizardHint = 215, WizardFooter = 216;
     private const ushort WizardLanguageLabel = 217;
     private const int BackId = 3;
-    private const short WizardWidth = 430, WizardHeight = 290;
+    private const short WizardWidth = 440, WizardHeight = 296;
 
     private sealed class WizardState(string title, Product product, Catalog catalog, string directory, WizardOption[] options,
         long bytes, bool preview, bool complete, bool canLaunch, Func<string, string>? validate,
@@ -35,6 +35,7 @@ internal static unsafe partial class TextDialog
         public readonly Func<string, string>? Validate = validate;
         public readonly LanguageChoice[] Languages = languages ?? [];
         public readonly Func<string, Catalog>? CreateCatalog = createCatalog;
+        public readonly InstallerTheme.Palette Theme = InstallerTheme.Current;
         public string SelectedLanguage = selectedLanguage ?? catalog.DefaultLanguage;
         public string Directory = directory;
         public bool[] Selected = options.Select(option => option.Selected).ToArray();
@@ -44,8 +45,8 @@ internal static unsafe partial class TextDialog
         public DialogLayout? Layout;
         public int DisplayedUpgradePercentage = -1;
         public int Page = complete ? 3 : 0;
-        public nint Icon, HeadingFont, ProductFont, FinishFont, BodyFont, SmallFont, RailFont, ButtonFont, PathFont;
-        public nint BodyBrush, RailBrush, BorderBrush;
+        public nint Icon, HeadingFont, ProductFont, FinishFont, BodyFont, SmallFont, RailFont, RailActiveFont, ButtonFont, PathFont;
+        public nint BackdropBrush, LayerBrush, CardBrush, InfoBrush, CautionBrush;
     }
 
     public static WizardSelection? RunInstallWizard(string title, Product product, Catalog catalog, string directory,
@@ -91,9 +92,11 @@ internal static unsafe partial class TextDialog
         var handle = GCHandle.Alloc(state);
         nint module = GetModuleHandle(0);
         state.Icon = LoadImage(module, Bundle.InstallerIconResourceId, 1, 64, 64, 0);
-        state.BodyBrush = CreateSolidBrush(InstallerTheme.Surface);
-        state.RailBrush = CreateSolidBrush(InstallerTheme.Canvas);
-        state.BorderBrush = CreateSolidBrush(InstallerTheme.Border);
+        state.BackdropBrush = CreateSolidBrush(state.Theme.Backdrop);
+        state.LayerBrush = CreateSolidBrush(state.Theme.Layer);
+        state.CardBrush = CreateSolidBrush(state.Theme.Card);
+        state.InfoBrush = CreateSolidBrush(state.Theme.InfoFill);
+        state.CautionBrush = CreateSolidBrush(state.Theme.CautionSoft);
         try
         {
             fixed (byte* layout = template)
@@ -110,11 +113,11 @@ internal static unsafe partial class TextDialog
             foreach (nint font in new[]
                      {
                          state.HeadingFont, state.ProductFont, state.FinishFont, state.BodyFont, state.SmallFont,
-                         state.RailFont, state.ButtonFont, state.PathFont
+                         state.RailFont, state.RailActiveFont, state.ButtonFont, state.PathFont
                      })
                 if (font != 0)
                     DeleteObject(font);
-            foreach (nint brush in new[] { state.BodyBrush, state.RailBrush, state.BorderBrush })
+            foreach (nint brush in new[] { state.BackdropBrush, state.LayerBrush, state.CardBrush, state.InfoBrush, state.CautionBrush })
                 if (brush != 0)
                     DeleteObject(brush);
             handle.Free();
@@ -141,28 +144,28 @@ internal static unsafe partial class TextDialog
         writer.Write((ushort)9);
         WriteText("Segoe UI");
         for (int index = 0; index < 4; index++)
-            Item(control | noPrefix | 0x200, 0, 37, (short)(73 + index * 34), 48, 20,
+            Item(control | noPrefix | 0x200, 0, 31, (short)(62 + index * 28), 56, 20,
                 (ushort)(WizardRail + index), text, "");
-        Item(control | noPrefix | 0x4000, 0, 60, 10, 280, 24, ProductNameId, text, state.Product.Name);
-        Item(control | noPrefix | 0x4000, 0, 60, 33, 280, 16, CaptionId, text,
+        Item(control | noPrefix | 0x4000, 0, 52, 9, 368, 18, ProductNameId, text, state.Product.Name);
+        Item(control | noPrefix | 0x4000, 0, 52, 27, 368, 14, CaptionId, text,
             $"{state.Catalog["wizardVersion"]} {state.Product.Version}  ·  {state.Catalog["publisher"]}: {state.Product.Publisher}");
-        Item(control | noPrefix, 0, 114, 80, 300, 28, WizardTitle, text, "");
-        Item(control | noPrefix, 0, 114, 112, 300, 48, WizardBody, text, "");
-        Item(control | noPrefix | 0x200, 0, 148, 177, 260, 32, WizardHint, text, "");
-        Item(control | noPrefix | 0x200, 0, 128, 176, 84, 15, WizardLanguageLabel, text, "");
-        Item(control | tab | dropDownList, 0, 220, 176, 180, 120, WizardLanguage, combo, "");
-        Item(control | noPrefix, 0, 114, 155, 300, 18, WizardDetail, text, "");
-        Item(control | noPrefix, 0, 168, 78, 246, 28, WizardFinishTitle, text, "");
-        Item(control | tab | WrappedMessage, 0, 168, 110, 246, 48, WizardFinishBody, edit, "");
-        Item(control | tab | 0x84, 0, 119, 133, 239, 16, WizardPath, edit, "");
-        Item(control | tab | ownerDraw, 0, 368, 131, 46, WizardButtonHeight, WizardBrowse, button, state.Catalog["wizardBrowse"]);
-        Item(control | tab | ownerDraw, 0, 126, 168, 276, 16, WizardLaunch, button, state.Catalog["launchInstalled"]);
+        Item(control | noPrefix, 0, 114, 66, 308, 24, WizardTitle, text, "");
+        Item(control | noPrefix, 0, 114, 94, 308, 30, WizardBody, text, "");
+        Item(control | noPrefix | 0x200, 0, 148, 183, 264, 30, WizardHint, text, "");
+        Item(control | noPrefix | 0x200, 0, 128, 182, 88, 16, WizardLanguageLabel, text, "");
+        Item(control | tab | dropDownList, 0, 220, 181, 186, 120, WizardLanguage, combo, "");
+        Item(control | noPrefix, 0, 114, 154, 308, 16, WizardDetail, text, "");
+        Item(control | noPrefix, 0, 160, 68, 262, 24, WizardFinishTitle, text, "");
+        Item(control | tab | WrappedMessage, 0, 160, 96, 262, 52, WizardFinishBody, edit, "");
+        Item(control | tab | 0x84, 0, 118, 131, 240, 14, WizardPath, edit, "");
+        Item(control | tab | ownerDraw, 0, 368, 128, 54, 21, WizardBrowse, button, state.Catalog["wizardBrowse"]);
+        Item(control | tab | ownerDraw, 0, 124, 164, 288, 18, WizardLaunch, button, state.Catalog["launchInstalled"]);
         Item(control | tab | ownerDraw, 0, FooterBackLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, SkipId, button, state.Catalog["wizardBack"]);
         Item(control | tab | ownerDraw, 0, FooterNextLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, AcceptId, button, state.Catalog["wizardNext"]);
         Item(control | tab | ownerDraw, 0, FooterRightLeft, FooterButtonTop, FooterButtonWidth, WizardButtonHeight, DeclineId, button, state.Catalog["cancelButton"]);
-        Item(control | noPrefix, 0, 114, 254, 150, 16, WizardFooter, text, "");
+        Item(control | noPrefix | 0x200, 0, 16, 268, 226, 16, WizardFooter, text, "");
         for (int index = 0; index < state.Options.Length; index++)
-            Item(control | tab | ownerDraw, 0, 126, (short)(146 + index * 18), 276, 16,
+            Item(control | tab | ownerDraw, 0, 124, (short)(138 + index * 22), 288, 18,
                 (ushort)(WizardOptionBase + index), button, state.Options[index].Label);
         return buffer.ToArray();
 
@@ -198,6 +201,11 @@ internal static unsafe partial class TextDialog
         {
             SetWindowLongPtr(window, slot, lParam);
             var state = (WizardState)GCHandle.FromIntPtr(lParam).Target!;
+            InstallerTheme.ApplyWindowChrome(window, state.Theme);
+            InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardPath), state.Theme.IsDark);
+            InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardLanguage), state.Theme.IsDark);
+            InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardFinishBody), state.Theme.IsDark);
+
             uint dpi = GetDpiForWindow(window);
             string face = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName switch
             {
@@ -205,13 +213,14 @@ internal static unsafe partial class TextDialog
                 "ja" => "Yu Gothic UI",
                 _ => "Segoe UI"
             };
-            state.HeadingFont = CreateUiFont(18, 650, dpi, face);
-            state.ProductFont = CreateUiFont(17, 650, dpi, face);
-            state.FinishFont = CreateUiFont(15, 650, dpi, face);
+            state.HeadingFont = CreateUiFont(16, 600, dpi, face);
+            state.ProductFont = CreateUiFont(13, 600, dpi, face);
+            state.FinishFont = CreateUiFont(15, 600, dpi, face);
             state.BodyFont = CreateUiFont(10, 400, dpi, face);
             state.SmallFont = CreateUiFont(9, 400, dpi, face);
-            state.RailFont = CreateUiFont(9, 500, dpi, face);
-            state.ButtonFont = CreateUiFont(10, 600, dpi, face);
+            state.RailFont = CreateUiFont(9, 400, dpi, face);
+            state.RailActiveFont = CreateUiFont(9, 600, dpi, face);
+            state.ButtonFont = CreateUiFont(9, 400, dpi, face);
             state.PathFont = CreateUiFont(10, 400, dpi, face);
             if (state.HeadingFont != 0)
                 SendDlgItemMessage(window, WizardTitle, 0x0030, state.HeadingFont, 1);
@@ -219,7 +228,7 @@ internal static unsafe partial class TextDialog
                 SendDlgItemMessage(window, WizardFinishTitle, 0x0030, state.FinishFont, 1);
             if (state.ProductFont != 0)
                 SendDlgItemMessage(window, ProductNameId, 0x0030, state.ProductFont, 1);
-            foreach (int id in new[] { WizardBody, WizardFinishBody, WizardHint, WizardDetail, WizardBrowse, WizardLaunch,
+            foreach (int id in new[] { WizardBody, WizardFinishBody, WizardHint, WizardDetail, WizardLaunch,
                          WizardLanguageLabel, WizardLanguage })
                 if (state.BodyFont != 0)
                     SendDlgItemMessage(window, id, 0x0030, state.BodyFont, 1);
@@ -229,7 +238,7 @@ internal static unsafe partial class TextDialog
                 SendDlgItemMessage(window, WizardFooter, 0x0030, state.SmallFont, 1);
             if (state.PathFont != 0)
                 SendDlgItemMessage(window, WizardPath, 0x0030, state.PathFont, 1);
-            foreach (int id in new[] { AcceptId, DeclineId, SkipId })
+            foreach (int id in new[] { AcceptId, DeclineId, SkipId, WizardBrowse })
                 if (state.ButtonFont != 0)
                     SendDlgItemMessage(window, id, 0x0030, state.ButtonFont, 1);
             for (int index = 0; index < 4; index++)
@@ -293,7 +302,7 @@ internal static unsafe partial class TextDialog
             UpdateUpgradePage(window, data, upgrade);
             return 1;
         }
-        if (message == 0x002B && TryDrawAction(window, lParam, data))
+        if (message == 0x002B && TryDrawAction(window, lParam, data, data.Theme))
             return 1;
         if (message == 0x0014)
             return 1;
@@ -304,61 +313,75 @@ internal static unsafe partial class TextDialog
             finally { EndPaint(window, in paint); }
             return 0;
         }
-        if (message == 0x0135)
+        if (message is 0x0133 or 0x0134) // WM_CTLCOLOREDIT / WM_CTLCOLORLISTBOX
+        {
+            SetBkMode(wParam, 2);
+            SetBkColor(wParam, data.Theme.Card);
+            SetTextColor(wParam, data.Theme.Ink);
+            return data.CardBrush;
+        }
+        if (message == 0x0135) // WM_CTLCOLORBTN
         {
             int id = GetDlgCtrlID(lParam);
-            bool onCanvas = id >= WizardOptionBase && id < WizardOptionBase + data.Options.Length;
+            bool onCard = (id >= WizardOptionBase && id < WizardOptionBase + data.Options.Length) || id == WizardLaunch;
             SetBkMode(wParam, 2);
-            SetBkColor(wParam, onCanvas ? InstallerTheme.Canvas : InstallerTheme.Surface);
-            SetTextColor(wParam, InstallerTheme.Ink);
-            return onCanvas ? data.RailBrush : data.BodyBrush;
+            SetBkColor(wParam, onCard ? data.Theme.Card : data.Theme.Backdrop);
+            SetTextColor(wParam, data.Theme.Ink);
+            return onCard ? data.CardBrush : data.BackdropBrush;
         }
-        if (message == 0x0138)
+        if (message == 0x0138) // WM_CTLCOLORSTATIC
         {
             int id = GetDlgCtrlID(lParam);
             if (id is ProductNameId or CaptionId)
             {
                 SetBkMode(wParam, 1);
-                SetTextColor(wParam, id == ProductNameId ? InstallerTheme.Surface : InstallerTheme.HeaderMuted);
+                SetTextColor(wParam, id == ProductNameId ? data.Theme.Ink : data.Theme.Secondary);
                 return GetStockObject(5);
             }
             if (id >= WizardRail && id < WizardRail + 4)
             {
                 int step = id - WizardRail;
                 SetBkMode(wParam, 1);
-                SetTextColor(wParam, step == data.Page ? InstallerTheme.Accent
-                    : step < data.Page ? InstallerTheme.Ink : InstallerTheme.Muted);
+                SetTextColor(wParam, step == data.Page ? data.Theme.Ink
+                    : step < data.Page ? data.Theme.Secondary : data.Theme.Muted);
                 return GetStockObject(5);
             }
             if (id == WizardFinishBody)
             {
                 SetBkMode(wParam, 2);
-                SetBkColor(wParam, InstallerTheme.Surface);
-                SetTextColor(wParam, InstallerTheme.Secondary);
-                return data.BodyBrush;
+                SetBkColor(wParam, data.Theme.Layer);
+                SetTextColor(wParam, data.Theme.Secondary);
+                return data.LayerBrush;
             }
             if (id == WizardDetail)
             {
                 // This label updates in place when the target drive changes.
                 SetBkMode(wParam, 2);
-                SetBkColor(wParam, InstallerTheme.Surface);
-                SetTextColor(wParam, InstallerTheme.Muted);
-                return data.BodyBrush;
+                SetBkColor(wParam, data.Theme.Layer);
+                SetTextColor(wParam, data.Theme.Muted);
+                return data.LayerBrush;
             }
             if (id == WizardHint)
             {
                 SetBkMode(wParam, 2);
-                SetBkColor(wParam, InstallerTheme.Canvas);
-                SetTextColor(wParam, InstallerTheme.Ink);
-                return data.RailBrush;
+                SetBkColor(wParam, data.LocationConflict ? data.Theme.CautionSoft : data.Theme.InfoFill);
+                SetTextColor(wParam, data.Theme.Ink);
+                return data.LocationConflict ? data.CautionBrush : data.InfoBrush;
+            }
+            if (id == WizardLanguageLabel)
+            {
+                SetBkMode(wParam, 2);
+                SetBkColor(wParam, data.Theme.Card);
+                SetTextColor(wParam, data.Theme.Secondary);
+                return data.CardBrush;
             }
             SetBkMode(wParam, 1);
             SetTextColor(wParam, id switch
             {
-                WizardTitle or WizardFinishTitle => InstallerTheme.Ink,
-                WizardBody or WizardLanguageLabel => InstallerTheme.Secondary,
-                WizardFooter => InstallerTheme.Muted,
-                _ => InstallerTheme.Ink
+                WizardTitle or WizardFinishTitle => data.Theme.Ink,
+                WizardBody => data.Theme.Secondary,
+                WizardFooter => data.Theme.Muted,
+                _ => data.Theme.Ink
             });
             return GetStockObject(5); // NULL_BRUSH preserves the painted background.
         }
@@ -392,7 +415,7 @@ internal static unsafe partial class TextDialog
         }
         if (commandId == WizardPath && notification is 0x0100 or 0x0200) // EN_SETFOCUS / EN_KILLFOCUS
         {
-            var border = new WizardRect(114, 131, 362, 151);
+            var border = new WizardRect(114, 128, 362, 149);
             MapDialogRect(window, ref border);
             border.Right += data.Layout?.Extra(window).Width ?? 0;
             InvalidateWizardArea(window, in border, false);
@@ -490,6 +513,7 @@ internal static unsafe partial class TextDialog
         {
             data.LocationConflict = true;
             SetWizardText(window, WizardHint, data.Catalog["directoryMissingReceipt"]);
+            InvalidateRect(window, 0, true);
             SetFocus(GetDlgItem(window, WizardPath));
             return 1;
         }
@@ -509,7 +533,12 @@ internal static unsafe partial class TextDialog
         if (isUpgrade)
             labels[2] = catalog["upgrade"];
         for (int index = 0; index < labels.Length; index++)
+        {
             SetWizardText(window, WizardRail + index, labels[index]);
+            nint railFont = index == state.Page ? state.RailActiveFont : state.RailFont;
+            if (railFont != 0)
+                SendDlgItemMessage(window, WizardRail + index, 0x0030, railFont, 1);
+        }
         SetWizardText(window, SkipId, catalog["wizardBack"]);
         SetWizardText(window, DeclineId, catalog["cancelButton"]);
         SetWizardText(window, WizardBrowse, catalog["wizardBrowse"]);
@@ -597,7 +626,7 @@ internal static unsafe partial class TextDialog
         MapDialogRect(window, ref primary);
         SetWindowPos(GetDlgItem(window, AcceptId), 0, primary.Left + extraWidth, primary.Top + extraHeight,
             primary.Right - primary.Left, primary.Bottom - primary.Top, 0x0014);
-        var message = new WizardRect(168, 110, 414, state.Upgrade?.Failure is not null ? 242 : 158);
+        var message = new WizardRect(160, 96, 422, state.Upgrade?.Failure is not null ? 246 : 148);
         MapDialogRect(window, ref message);
         int bodyHeight = message.Bottom - message.Top + (state.Upgrade?.Failure is not null ? extraHeight : 0);
         SetWindowPos(GetDlgItem(window, WizardFinishBody), 0, message.Left, message.Top,
@@ -623,6 +652,7 @@ internal static unsafe partial class TextDialog
             return;
         state.LocationConflict = false;
         SetWizardText(window, WizardHint, state.Catalog["wizardUserScopeHint"]);
+        InvalidateRect(window, 0, true);
     }
 
     private static void UpdateLocationSummary(nint window, WizardState state, string directory)
