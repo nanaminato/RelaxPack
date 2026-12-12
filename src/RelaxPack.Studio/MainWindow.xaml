@@ -267,6 +267,7 @@
                             <ComboBoxItem Content="{DynamicResource StudioSmallest}" Tag="smallestSize"/>
                             <ComboBoxItem Content="{DynamicResource StudioSolidBrotli}" Tag="solidBrotli"/>
                             <ComboBoxItem Content="{DynamicResource StudioSolidBrotliDedup}" Tag="solidBrotliDedup"/>
+                            <ComboBoxItem Content="{DynamicResource StudioSolidBrotliMax}" Tag="solidBrotliMax"/>
                             <ComboBoxItem Content="{DynamicResource StudioNoCompression}" Tag="none"/>
                         </ComboBox>
                         <Expander Header="{DynamicResource StudioSigning}" Margin="0,0,0,12">

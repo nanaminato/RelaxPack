@@ -772,6 +772,7 @@ Require(File.Exists(manual), "Upgrade lost the installed component selection");
 Run(componentV2[0], 0, "--uninstall");
 Require(!Directory.Exists(root), "Component uninstall left files");
 TestDeduplicatedPackage(engine, Path.Combine(work, "deduplicated-components"));
+TestOptimizedSolidAndBcjPackage(engine, Path.Combine(work, "optimized-solid"));
 string launchSource = Directory.CreateDirectory(Path.Combine(work, "launch-app")).FullName;
 string originalLaunchFile = Path.Combine(launchSource, "app.exe");
 File.Copy(Path.Combine(Environment.SystemDirectory, "findstr.exe"), originalLaunchFile);
@@ -1330,6 +1331,113 @@ static void TestDeduplicatedPackage(string engine, string work)
     RunProcess(damaged, 0, ["--silent", "--directory", installed, "--uninstall"]);
     Require(!Directory.Exists(installed), "Deduplicated package left installed files");
     Console.WriteLine("PASS: deduplicated portable ZIP, independent files, repair and corrupt unselected Brotli group.");
+}
+
+static void TestOptimizedSolidAndBcjPackage(string engine, string work)
+{
+    // 1. Verify BCJ filter lossless round-trip across real PE binary and tiny chunk boundaries.
+    byte[] realDll = File.ReadAllBytes(typeof(Bundle).Assembly.Location);
+    byte[] inPlace = (byte[])realDll.Clone();
+    BcjFilter.EncodeInPlace(inPlace);
+    Require(!inPlace.AsSpan().SequenceEqual(realDll), "BCJ filter did not transform PE binary instructions");
+    BcjFilter.DecodeInPlace(inPlace);
+    Require(inPlace.AsSpan().SequenceEqual(realDll), "BCJ in-place decode did not restore exact PE bytes");
+
+    using (var encoded = new MemoryStream())
+    {
+        using (var enc = new BcjFilter.EncodeStream(encoded))
+        {
+            for (int offset = 0; offset < realDll.Length; offset += 7)
+                enc.Write(realDll, offset, Math.Min(7, realDll.Length - offset));
+        }
+        Require(encoded.Length == realDll.Length, "BCJ stream changed byte length");
+        encoded.Position = 0;
+        using var dec = new BcjFilter.DecodeStream(encoded, realDll.Length);
+        var restored = new byte[realDll.Length];
+        int total = 0;
+        while (total < restored.Length)
+        {
+            int n = dec.Read(restored, total, Math.Min(13, restored.Length - total));
+            Require(n > 0, "BCJ decode stream ended prematurely");
+            total += n;
+        }
+        Require(restored.AsSpan().SequenceEqual(realDll), "BCJ chunked stream decode did not restore exact PE bytes");
+    }
+
+    // 2. End-to-end Format 4 (solidBrotliMax): BCJ + Store bypass + cross-component base dedup + parallel receipt verify.
+    string baseDir = Directory.CreateDirectory(Path.Combine(work, "base")).FullName;
+    string alphaDir = Directory.CreateDirectory(Path.Combine(work, "alpha")).FullName;
+    string betaDir = Directory.CreateDirectory(Path.Combine(work, "beta")).FullName;
+    byte[] fakePng = new byte[4096];
+    new Random(42).NextBytes(fakePng);
+
+    File.WriteAllBytes(Path.Combine(baseDir, "core.dll"), realDll);
+    File.WriteAllBytes(Path.Combine(baseDir, "logo.png"), fakePng);
+    for (int i = 0; i < 8; i++)
+        File.WriteAllText(Path.Combine(baseDir, $"config-{i}.json"), $"{{\"index\":{i},\"name\":\"RelaxPack\"}}");
+
+    // alpha duplicates base's DLL and PNG -> needs no solid/components/alpha.br entry at all.
+    File.WriteAllBytes(Path.Combine(alphaDir, "core-copy.dll"), realDll);
+    File.WriteAllBytes(Path.Combine(alphaDir, "logo-copy.png"), fakePng);
+
+    // beta has its own distinct DLL + duplicate PNG.
+    byte[] betaDll = (byte[])realDll.Clone();
+    betaDll[^1] ^= 0x5A;
+    File.WriteAllBytes(Path.Combine(betaDir, "plugin.dll"), betaDll);
+    File.WriteAllBytes(Path.Combine(betaDir, "banner.png"), fakePng);
+
+    string projectPath = Path.Combine(work, "project.json");
+    var project = new Project(1, new Product("Example.Optimized", "Optimized", "1.0", "Example"),
+        [new("base", "base"), new("alpha", "alpha", Component: "alpha"), new("beta", "beta", Component: "beta")],
+        PortableZip: true, Components: [new("alpha", "Alpha", Default: true), new("beta", "Beta", Default: true)],
+        Compression: "solidBrotliMax");
+
+    var firstBuild = PackageCompiler.CompileWithArtifacts(project, projectPath, engine, Path.Combine(work, "build1"));
+    var secondBuild = PackageCompiler.CompileWithArtifacts(project, projectPath, engine, Path.Combine(work, "build2"));
+    Require(firstBuild[0].Sha256 == secondBuild[0].Sha256, "Format 4 solidBrotliMax build is not deterministic");
+
+    var inspected = PackageCompiler.Inspect(firstBuild[0].Path, firstBuild[0].Sha256);
+    Require(inspected.Manifest.Format == Bundle.OptimizedSolidFormat, "Expected Format 4 manifest");
+    Require(inspected.Manifest.Files.Single(f => f.Path == "base/core.dll").Bcj, "Base DLL was not BCJ-filtered");
+    Require(inspected.Manifest.Files.Single(f => f.Path == "base/logo.png").Stored, "PNG was not stored via bypass");
+    Require(!inspected.Manifest.Files.Single(f => f.Path == "alpha/core-copy.dll").Bcj, "Base-deduplicated DLL should not carry BCJ");
+
+    using (var fs = File.OpenRead(firstBuild[0].Path))
+    using (var archive = Bundle.Open(fs))
+    {
+        Require(archive.GetEntry(Bundle.SolidEntryName("alpha")) is null,
+            "Optional component fully deduplicated against base should not emit a solid stream");
+        Require(archive.GetEntry(Bundle.SolidEntryName("beta")) is not null,
+            "Optional component with unique files must emit its solid stream");
+        Require(archive.Entries.Count(e => e.FullName.StartsWith("stored/", StringComparison.Ordinal)) == 1,
+            "Identical stored files across components should share a single stored entry");
+    }
+
+    using (var portable = ZipFile.OpenRead(firstBuild[1].Path))
+    {
+        using var dllStream = portable.GetEntry("base/core.dll")!.Open();
+        using var ms = new MemoryStream();
+        dllStream.CopyTo(ms);
+        Require(ms.ToArray().AsSpan().SequenceEqual(realDll), "Portable ZIP must contain original un-filtered PE bytes");
+    }
+
+    string installed = Path.Combine(work, "installed");
+    RunProcess(firstBuild[0].Path, 0, ["--silent", "--directory", installed, "--components", "alpha,beta"]);
+    Require(File.ReadAllBytes(Path.Combine(installed, "base", "core.dll")).AsSpan().SequenceEqual(realDll), "Installed BCJ DLL mismatch");
+    Require(File.ReadAllBytes(Path.Combine(installed, "alpha", "core-copy.dll")).AsSpan().SequenceEqual(realDll), "Cross-component deduplicated DLL mismatch");
+    Require(File.ReadAllBytes(Path.Combine(installed, "beta", "plugin.dll")).AsSpan().SequenceEqual(betaDll), "Optional component BCJ DLL mismatch");
+    Require(File.ReadAllBytes(Path.Combine(installed, "beta", "banner.png")).AsSpan().SequenceEqual(fakePng), "Stored PNG mismatch");
+
+    // Delete files and repair (also exercises parallel receipt verification with 14 files).
+    File.Delete(Path.Combine(installed, "alpha", "core-copy.dll"));
+    File.Delete(Path.Combine(installed, "beta", "banner.png"));
+    RunProcess(firstBuild[0].Path, 0, ["--silent", "--directory", installed, "--repair"]);
+    Require(File.ReadAllBytes(Path.Combine(installed, "alpha", "core-copy.dll")).AsSpan().SequenceEqual(realDll), "Repair did not restore deduplicated DLL");
+    Require(File.ReadAllBytes(Path.Combine(installed, "beta", "banner.png")).AsSpan().SequenceEqual(fakePng), "Repair did not restore stored PNG");
+
+    RunProcess(firstBuild[0].Path, 0, ["--silent", "--directory", installed, "--uninstall"]);
+    Require(!Directory.Exists(installed), "Uninstall did not remove Format 4 installation");
+    Console.WriteLine("PASS: BCJ lossless filter and Format 4 (solidBrotliMax) store bypass, cross-component dedup, repair and uninstall.");
 }
 
 static void TestRuntimeRoots(string work, string nativeArchitecture)

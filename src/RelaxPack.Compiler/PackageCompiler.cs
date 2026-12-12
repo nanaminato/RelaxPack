@@ -247,6 +247,7 @@ public static class PackageCompiler
         }
         int format = project.Compression switch
         {
+            "solidBrotliMax" => Bundle.OptimizedSolidFormat,
             "solidBrotliDedup" => Bundle.DeduplicatedSolidFormat,
             "solidBrotli" => Bundle.SolidFormat,
             _ => 1
@@ -292,12 +293,14 @@ public static class PackageCompiler
             var requiredEngine = registry.Any(entry => entry.ExpandString) ? (Type: "REG_EXPAND_SZ", Version: new Version(0, 1, 2))
                 : registry.Any(entry => entry.Qword) ? (Type: "REG_QWORD", Version: new Version(0, 1, 1))
                 : default;
-            if (format == Bundle.DeduplicatedSolidFormat)
+            if (format == Bundle.OptimizedSolidFormat)
+                requiredEngine = (Type: "Optimized solid Brotli", Version: new Version(0, 1, 11));
+            else if (format == Bundle.DeduplicatedSolidFormat)
                 requiredEngine = (Type: "Deduplicated solid Brotli", Version: new Version(0, 1, 10));
             else if (format == Bundle.SolidFormat)
                 requiredEngine = (Type: "Solid Brotli", Version: new Version(0, 1, 9));
             string requiredField = format == 1 ? "$.registry" : "$.compression";
-            if (project.FolderPicker is not null && format != Bundle.DeduplicatedSolidFormat)
+            if (project.FolderPicker is not null && format is not (Bundle.DeduplicatedSolidFormat or Bundle.OptimizedSolidFormat))
             {
                 requiredEngine = (Type: "Folder picker selection", Version: new Version(0, 1, 10));
                 requiredField = "$.folderPicker";
@@ -313,11 +316,11 @@ public static class PackageCompiler
             Manifest manifest;
             using (var zip = ZipFile.Open(payload, ZipArchiveMode.Create))
             {
-                using var dedupPortable = project.PortableZip && format == Bundle.DeduplicatedSolidFormat
+                using var dedupPortable = project.PortableZip && format is Bundle.DeduplicatedSolidFormat or Bundle.OptimizedSolidFormat
                     ? ZipFile.Open(Path.Combine(staging, portable), ZipArchiveMode.Create)
                     : null;
                 manifest = new Manifest(format, project.Product,
-                    WriteFiles(zip, plan, compression, format, dedupPortable), project.RuntimeRequirements,
+                    WriteFiles(zip, plan, compression, format, dedupPortable, staging), project.RuntimeRequirements,
                     project.Licenses, project.Branding, project.Components, ComponentTranslations: project.ComponentTranslations,
                     InstallDirectory: project.InstallDirectory, Shortcuts: project.Shortcuts, Registry: project.Registry,
                     EnvironmentVariables: project.EnvironmentVariables, Actions: project.Actions, Scope: project.Scope,
@@ -350,7 +353,7 @@ public static class PackageCompiler
                 signedChecksum = signed.Sha256;
             }
             var artifacts = new List<string> { installer };
-            if (project.PortableZip && format != Bundle.DeduplicatedSolidFormat)
+            if (project.PortableZip && format is not (Bundle.DeduplicatedSolidFormat or Bundle.OptimizedSolidFormat))
             {
                 using var inputZip = ZipFile.OpenRead(payload);
                 using var portableZip = ZipFile.Open(Path.Combine(staging, portable), ZipArchiveMode.Create);
@@ -393,84 +396,561 @@ public static class PackageCompiler
         }
     }
 
-    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, CompressionLevel compression,
-        int format, ZipArchive? dedupPortable)
+    private static readonly HashSet<string> TextExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
+        ".json", ".xml", ".txt", ".md", ".config", ".yaml", ".yml", ".ini", ".csv", ".tsv",
+        ".html", ".htm", ".css", ".js", ".mjs", ".cjs", ".ts", ".svg", ".inf", ".ps1", ".psm1",
+        ".psd1", ".cmd", ".bat", ".reg", ".sql", ".log", ".resx", ".xaml", ".csproj", ".props",
+        ".targets", ".manifest"
+    };
+
+    private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".exe", ".sys", ".ocx", ".pyd", ".node", ".so", ".pdb", ".lib", ".winmd"
+    };
+
+    private static readonly HashSet<string> BcjExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll", ".exe", ".sys", ".ocx", ".pyd", ".node"
+    };
+
+    private static readonly HashSet<string> IncompressibleExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".avif", ".mp3", ".mp4", ".m4a", ".m4v",
+        ".webm", ".ogg", ".opus", ".flac", ".aac", ".woff", ".woff2", ".zip", ".7z", ".gz", ".bz2",
+        ".xz", ".br", ".zst", ".rar", ".cab", ".pak", ".asar", ".nupkg", ".jar", ".apk"
+    };
+
+    private const int InMemoryDedupThresholdBytes = 4 * 1024 * 1024;
+    private const long MaxDedupOwnerCacheBytes = 32 * 1024 * 1024;
+    private const int SolidBrotliQuality = 7;
+    private const int SolidBrotliMaxQuality = 11;
+    private const int SolidBrotliWindow = 24;
+
+    private static int SolidAffinityBucket(string path)
+    {
+        string extension = Path.GetExtension(path);
+        if (TextExtensions.Contains(extension))
+            return 0;
+        if (BinaryExtensions.Contains(extension))
+            return 1;
+        if (IncompressibleExtensions.Contains(extension))
+            return 3;
+        return 2;
+    }
+
+    private static PlannedFile[] OrderSolidGroup(IEnumerable<PlannedFile> group) =>
+        group.OrderBy(file => SolidAffinityBucket(file.Destination))
+            .ThenBy(file => Path.GetExtension(file.Destination), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(file => Path.GetFileName(file.Destination), StringComparer.OrdinalIgnoreCase)
+            .ThenBy(file => file.Destination, StringComparer.Ordinal)
+            .ToArray();
+
+    private static PayloadFile[] WriteFiles(ZipArchive zip, PlannedFile[] plan, CompressionLevel compression,
+        int format, ZipArchive? dedupPortable, string staging)
+    {
+        if (format == Bundle.OptimizedSolidFormat)
+            return WriteOptimizedSolidFiles(zip, plan, dedupPortable, staging);
+
         var result = new List<PayloadFile>(plan.Length);
-        var buffer = new byte[128 * 1024];
         if (format is Bundle.SolidFormat or Bundle.DeduplicatedSolidFormat)
         {
-            foreach (var group in plan.GroupBy(file => Bundle.SolidEntryName(file.Component), StringComparer.Ordinal))
+            var groups = plan.GroupBy(file => Bundle.SolidEntryName(file.Component), StringComparer.Ordinal)
+                .Select(group => (EntryName: group.Key, Files: OrderSolidGroup(group)))
+                .ToArray();
+            if (groups.Length > 1 && dedupPortable is null)
             {
-                using var entry = CreateEntry(zip, group.Key, CompressionLevel.NoCompression).Open();
-                using var encoder = new BrotliStream(entry, new BrotliCompressionOptions { Quality = 5 });
-                if (format == Bundle.DeduplicatedSolidFormat)
-                    WriteDeduplicatedGroup(group, encoder, dedupPortable, result, buffer);
-                else
-                    foreach (var file in group)
-                        WriteFile(file, encoder);
+                var groupResults = new PayloadFile[groups.Length][];
+                var tempPaths = new string[groups.Length];
+                try
+                {
+                    Parallel.For(0, groups.Length, index =>
+                    {
+                        var group = groups[index];
+                        string tempPath = Path.Combine(staging, $"solid-{index}.tmp");
+                        tempPaths[index] = tempPath;
+                        var groupList = new List<PayloadFile>(group.Files.Length);
+                        var localBuffer = new byte[128 * 1024];
+                        using (var tempStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        using (var encoder = new SolidBrotliWriteStream(tempStream, SolidBrotliQuality, SolidBrotliWindow))
+                        {
+                            if (format == Bundle.DeduplicatedSolidFormat)
+                                WriteDeduplicatedGroup(group.Files, encoder, null, groupList, localBuffer);
+                            else
+                                foreach (var file in group.Files)
+                                    WriteFileToStream(file, encoder, groupList, localBuffer);
+                        }
+                        groupResults[index] = groupList.ToArray();
+                    });
+                    var copyBuffer = new byte[128 * 1024];
+                    for (int index = 0; index < groups.Length; index++)
+                    {
+                        using (var entry = CreateEntry(zip, groups[index].EntryName, CompressionLevel.NoCompression).Open())
+                        using (var tempStream = File.OpenRead(tempPaths[index]))
+                        {
+                            int read;
+                            while ((read = tempStream.Read(copyBuffer)) != 0)
+                                entry.Write(copyBuffer, 0, read);
+                        }
+                        result.AddRange(groupResults[index]);
+                    }
+                }
+                finally
+                {
+                    foreach (string? tempPath in tempPaths)
+                        if (tempPath is not null && File.Exists(tempPath))
+                            File.Delete(tempPath);
+                }
+            }
+            else
+            {
+                var buffer = new byte[128 * 1024];
+                foreach (var group in groups)
+                {
+                    using var entry = CreateEntry(zip, group.EntryName, CompressionLevel.NoCompression).Open();
+                    using var encoder = new SolidBrotliWriteStream(entry, SolidBrotliQuality, SolidBrotliWindow);
+                    if (format == Bundle.DeduplicatedSolidFormat)
+                        WriteDeduplicatedGroup(group.Files, encoder, dedupPortable, result, buffer);
+                    else
+                        foreach (var file in group.Files)
+                            WriteFileToStream(file, encoder, result, buffer);
+                }
             }
         }
         else
         {
+            var buffer = new byte[128 * 1024];
             foreach (var file in plan)
             {
                 using var entry = CreateEntry(zip, "files/" + file.Destination, compression).Open();
-                WriteFile(file, entry);
+                WriteFileToStream(file, entry, result, buffer);
             }
         }
         return result.ToArray();
+    }
 
-        void WriteFile(PlannedFile file, Stream entry)
+    private static PayloadFile[] WriteOptimizedSolidFiles(ZipArchive zip, PlannedFile[] plan, ZipArchive? portable, string staging)
+    {
+        var result = new List<PayloadFile>(plan.Length);
+        var buffer = new byte[128 * 1024];
+
+        var storedFiles = new List<PlannedFile>();
+        var solidCandidates = new List<PlannedFile>();
+        foreach (var file in plan)
+        {
+            Paths.NoLinks(file.Source);
+            long length = new FileInfo(file.Source).Length;
+            if (length > 0 && IncompressibleExtensions.Contains(Path.GetExtension(file.Destination)))
+                storedFiles.Add(file);
+            else
+                solidCandidates.Add(file);
+        }
+
+        // 1. Write incompressible/high-entropy files directly as deduplicated Store entries (cross-component).
+        var storedOwners = new Dictionary<(long, string), (string Source, byte[]? Bytes)>();
+        long cachedStoredBytes = 0;
+        byte[]? storedComparison = null;
+        foreach (var file in storedFiles)
         {
             Paths.NoLinks(file.Source);
             using var input = File.OpenRead(file.Source);
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            int count;
-            long length = 0;
-            while ((count = input.Read(buffer)) != 0)
+            long fileLength = input.Length;
+            byte[]? inMemory = null;
+            string digest;
+            if (fileLength <= InMemoryDedupThresholdBytes)
             {
-                entry.Write(buffer, 0, count);
-                hash.AppendData(buffer, 0, count);
-                length += count;
+                inMemory = new byte[(int)fileLength];
+                input.ReadExactly(inMemory);
+                if (input.ReadByte() != -1)
+                    throw new InvalidDataException($"Payload changed during compression: {file.Destination}");
+                digest = Convert.ToHexStringLower(SHA256.HashData(inMemory));
             }
-            result.Add(new PayloadFile(file.Destination, length, Convert.ToHexStringLower(hash.GetHashAndReset()), file.Component));
+            else
+            {
+                digest = Convert.ToHexStringLower(SHA256.HashData(input));
+                input.Position = 0;
+            }
+            var item = new PayloadFile(file.Destination, fileLength, digest, file.Component, Stored: true, Bcj: false);
+            var key = Bundle.ContentKey(item);
+            bool unique = !storedOwners.ContainsKey(key);
+            using var portableEntry = portable is not null ? CreateEntry(portable, item.Path).Open() : null;
+            if (!unique)
+            {
+                VerifyAndWriteDuplicate(item, input, inMemory, storedOwners[key], portableEntry, buffer, ref storedComparison);
+            }
+            else
+            {
+                byte[]? cached = null;
+                if (inMemory is not null && cachedStoredBytes + inMemory.Length <= MaxDedupOwnerCacheBytes)
+                {
+                    cached = inMemory;
+                    cachedStoredBytes += inMemory.Length;
+                }
+                storedOwners.Add(key, (file.Source, cached));
+                using var entry = CreateEntry(zip, Bundle.StoredEntryName(item.Sha256), CompressionLevel.NoCompression).Open();
+                if (inMemory is not null)
+                {
+                    entry.Write(inMemory);
+                    portableEntry?.Write(inMemory);
+                }
+                else
+                {
+                    StreamUniqueToEncoder(item, input, entry, portableEntry, buffer, useBcj: false);
+                }
+            }
+            result.Add(item);
         }
+
+        // 2. Partition remaining solid files into base group (always first) and optional component groups.
+        var allGroups = solidCandidates
+            .GroupBy(file => Bundle.SolidEntryName(file.Component), StringComparer.Ordinal)
+            .OrderBy(group => group.Key == Bundle.SolidEntryName(null) ? 0 : 1)
+            .ThenBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => (EntryName: group.Key, IsBase: group.Key == Bundle.SolidEntryName(null), Files: OrderSolidGroup(group)))
+            .ToArray();
+
+        var baseOwners = new Dictionary<(long, string), (string Source, byte[]? Bytes)>();
+        int startOptional = 0;
+        if (allGroups.Length > 0 && allGroups[0].IsBase)
+        {
+            var baseGroup = allGroups[0];
+            using (var entry = CreateEntry(zip, baseGroup.EntryName, CompressionLevel.NoCompression).Open())
+            using (var encoder = new SolidBrotliWriteStream(entry, SolidBrotliMaxQuality, SolidBrotliWindow))
+                WriteOptimizedSolidGroup(baseGroup.Files, encoder, portable, result, buffer, baseOwners, recordBaseOwners: true);
+            startOptional = 1;
+        }
+
+        int optionalCount = allGroups.Length - startOptional;
+        if (optionalCount == 0)
+            return result.ToArray();
+
+        // 3. Compress optional component groups (reusing baseOwners across components; parallel when no portable ZIP).
+        if (optionalCount > 1 && portable is null)
+        {
+            var groupResults = new PayloadFile[optionalCount][];
+            var tempPaths = new string?[optionalCount];
+            var hasStream = new bool[optionalCount];
+            try
+            {
+                Parallel.For(0, optionalCount, i =>
+                {
+                    var group = allGroups[startOptional + i];
+                    string tempPath = Path.Combine(staging, $"solid4-{i}.tmp");
+                    tempPaths[i] = tempPath;
+                    var groupList = new List<PayloadFile>(group.Files.Length);
+                    var localBuffer = new byte[128 * 1024];
+                    bool wroteAny;
+                    using (var tempStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    using (var encoder = new SolidBrotliWriteStream(tempStream, SolidBrotliMaxQuality, SolidBrotliWindow))
+                        wroteAny = WriteOptimizedSolidGroup(group.Files, encoder, null, groupList, localBuffer, baseOwners, recordBaseOwners: false);
+                    hasStream[i] = wroteAny;
+                    groupResults[i] = groupList.ToArray();
+                });
+
+                for (int i = 0; i < optionalCount; i++)
+                {
+                    if (hasStream[i])
+                    {
+                        using var entry = CreateEntry(zip, allGroups[startOptional + i].EntryName, CompressionLevel.NoCompression).Open();
+                        using var tempStream = File.OpenRead(tempPaths[i]!);
+                        int read;
+                        while ((read = tempStream.Read(buffer)) != 0)
+                            entry.Write(buffer, 0, read);
+                    }
+                    result.AddRange(groupResults[i]);
+                }
+            }
+            finally
+            {
+                foreach (string? tempPath in tempPaths)
+                    if (tempPath is not null && File.Exists(tempPath))
+                        File.Delete(tempPath);
+            }
+        }
+        else
+        {
+            for (int i = startOptional; i < allGroups.Length; i++)
+            {
+                var group = allGroups[i];
+                string tempPath = Path.Combine(staging, $"solid4-seq-{i}.tmp");
+                try
+                {
+                    bool wroteAny;
+                    using (var tempStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    using (var encoder = new SolidBrotliWriteStream(tempStream, SolidBrotliMaxQuality, SolidBrotliWindow))
+                        wroteAny = WriteOptimizedSolidGroup(group.Files, encoder, portable, result, buffer, baseOwners, recordBaseOwners: false);
+                    if (wroteAny)
+                    {
+                        using var entry = CreateEntry(zip, group.EntryName, CompressionLevel.NoCompression).Open();
+                        using var tempStream = File.OpenRead(tempPath);
+                        int read;
+                        while ((read = tempStream.Read(buffer)) != 0)
+                            entry.Write(buffer, 0, read);
+                    }
+                }
+                finally
+                {
+                    if (File.Exists(tempPath))
+                        File.Delete(tempPath);
+                }
+            }
+        }
+
+        return result.ToArray();
+    }
+
+    private static bool WriteOptimizedSolidGroup(PlannedFile[] group, Stream encoder, ZipArchive? portable,
+        List<PayloadFile> result, byte[] buffer, Dictionary<(long, string), (string Source, byte[]? Bytes)> baseOwners,
+        bool recordBaseOwners)
+    {
+        var groupOwners = new Dictionary<(long, string), (string Source, byte[]? Bytes)>();
+        long cachedGroupBytes = 0;
+        byte[]? comparison = null;
+        bool wroteAnyUnique = false;
+
+        foreach (var file in group)
+        {
+            Paths.NoLinks(file.Source);
+            using var input = File.OpenRead(file.Source);
+            long fileLength = input.Length;
+            byte[]? inMemory = null;
+            string digest;
+            if (fileLength <= InMemoryDedupThresholdBytes)
+            {
+                inMemory = new byte[(int)fileLength];
+                input.ReadExactly(inMemory);
+                if (input.ReadByte() != -1)
+                    throw new InvalidDataException($"Payload changed during compression: {file.Destination}");
+                digest = Convert.ToHexStringLower(SHA256.HashData(inMemory));
+            }
+            else
+            {
+                digest = Convert.ToHexStringLower(SHA256.HashData(input));
+                input.Position = 0;
+            }
+
+            var key = (fileLength, digest);
+            bool foundLocal = groupOwners.TryGetValue(key, out var ownerInfo);
+            bool foundBase = !foundLocal && !recordBaseOwners && baseOwners.TryGetValue(key, out ownerInfo);
+            bool useBcj = !foundLocal && !foundBase && fileLength >= 5 && BcjExtensions.Contains(Path.GetExtension(file.Destination));
+
+            var item = new PayloadFile(file.Destination, fileLength, digest, file.Component, Stored: false, Bcj: useBcj);
+            using var portableEntry = portable is not null ? CreateEntry(portable, item.Path).Open() : null;
+
+            if (foundLocal || foundBase)
+            {
+                VerifyAndWriteDuplicate(item, input, inMemory, ownerInfo, portableEntry, buffer, ref comparison);
+            }
+            else
+            {
+                wroteAnyUnique = true;
+                byte[]? cached = null;
+                if (inMemory is not null && cachedGroupBytes + inMemory.Length <= MaxDedupOwnerCacheBytes)
+                {
+                    cached = inMemory;
+                    cachedGroupBytes += inMemory.Length;
+                }
+                groupOwners.Add(key, (file.Source, cached));
+                if (recordBaseOwners)
+                    baseOwners.TryAdd(key, (file.Source, cached));
+
+                if (inMemory is not null)
+                {
+                    if (useBcj)
+                    {
+                        using var bcj = new BcjFilter.EncodeStream(encoder);
+                        bcj.Write(inMemory);
+                    }
+                    else
+                    {
+                        encoder.Write(inMemory);
+                    }
+                    portableEntry?.Write(inMemory);
+                }
+                else
+                {
+                    StreamUniqueToEncoder(item, input, encoder, portableEntry, buffer, useBcj);
+                }
+            }
+            result.Add(item);
+        }
+        return wroteAnyUnique;
+    }
+
+    private static void VerifyAndWriteDuplicate(PayloadFile item, FileStream input, byte[]? inMemory,
+        (string Source, byte[]? Bytes) ownerInfo, Stream? portableEntry, byte[] buffer, ref byte[]? comparison)
+    {
+        var (ownerPath, ownerBytes) = ownerInfo;
+        if (inMemory is not null && ownerBytes is not null)
+        {
+            if (!inMemory.AsSpan().SequenceEqual(ownerBytes))
+                throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+            portableEntry?.Write(inMemory);
+            return;
+        }
+        Paths.NoLinks(ownerPath);
+        using var owner = File.OpenRead(ownerPath);
+        comparison ??= new byte[buffer.Length];
+        if (inMemory is not null)
+        {
+            int offset = 0;
+            while (offset < inMemory.Length)
+            {
+                int count = Math.Min(inMemory.Length - offset, comparison.Length);
+                owner.ReadExactly(comparison.AsSpan(0, count));
+                if (!inMemory.AsSpan(offset, count).SequenceEqual(comparison.AsSpan(0, count)))
+                    throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+                offset += count;
+            }
+            if (owner.ReadByte() != -1)
+                throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+            portableEntry?.Write(inMemory);
+        }
+        else
+        {
+            long remaining = item.Bytes;
+            while (remaining > 0)
+            {
+                int count = (int)Math.Min(remaining, buffer.Length);
+                input.ReadExactly(buffer.AsSpan(0, count));
+                owner.ReadExactly(comparison.AsSpan(0, count));
+                if (!buffer.AsSpan(0, count).SequenceEqual(comparison.AsSpan(0, count)))
+                    throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+                portableEntry?.Write(buffer, 0, count);
+                remaining -= count;
+            }
+            if (owner.ReadByte() != -1 || input.ReadByte() != -1)
+                throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+        }
+    }
+
+    private static void StreamUniqueToEncoder(PayloadFile item, FileStream input, Stream encoder, Stream? portableEntry,
+        byte[] buffer, bool useBcj)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var bcj = useBcj ? new BcjFilter.EncodeStream(encoder) : null;
+        Stream target = bcj ?? encoder;
+        long remaining = item.Bytes;
+        while (remaining > 0)
+        {
+            int count = (int)Math.Min(remaining, buffer.Length);
+            input.ReadExactly(buffer.AsSpan(0, count));
+            target.Write(buffer, 0, count);
+            portableEntry?.Write(buffer, 0, count);
+            hash.AppendData(buffer, 0, count);
+            remaining -= count;
+        }
+        if (input.ReadByte() != -1 || Convert.ToHexStringLower(hash.GetHashAndReset()) != item.Sha256)
+            throw new InvalidDataException($"Payload changed during compression: {item.Path}");
+    }
+
+    private static void WriteFileToStream(PlannedFile file, Stream entry, List<PayloadFile> result, byte[] buffer)
+    {
+        Paths.NoLinks(file.Source);
+        using var input = File.OpenRead(file.Source);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        int count;
+        long length = 0;
+        while ((count = input.Read(buffer)) != 0)
+        {
+            entry.Write(buffer, 0, count);
+            hash.AppendData(buffer, 0, count);
+            length += count;
+        }
+        result.Add(new PayloadFile(file.Destination, length, Convert.ToHexStringLower(hash.GetHashAndReset()), file.Component));
     }
 
     private static void WriteDeduplicatedGroup(IEnumerable<PlannedFile> group, Stream encoder, ZipArchive? portable,
         List<PayloadFile> result, byte[] buffer)
     {
-        var owners = new Dictionary<(long, string), string>();
-        byte[] comparison = new byte[buffer.Length];
+        var owners = new Dictionary<(long, string), (string Source, byte[]? Bytes)>();
+        long cachedOwnerBytes = 0;
+        byte[]? comparison = null;
         foreach (var file in group)
         {
             Paths.NoLinks(file.Source);
             using var input = File.OpenRead(file.Source);
-            var item = new PayloadFile(file.Destination, input.Length,
-                Convert.ToHexStringLower(SHA256.HashData(input)), file.Component);
-            input.Position = 0;
+            long fileLength = input.Length;
+            byte[]? inMemory = null;
+            string digest;
+            if (fileLength <= InMemoryDedupThresholdBytes)
+            {
+                inMemory = new byte[(int)fileLength];
+                input.ReadExactly(inMemory);
+                if (input.ReadByte() != -1)
+                    throw new InvalidDataException($"Payload changed during compression: {file.Destination}");
+                digest = Convert.ToHexStringLower(SHA256.HashData(inMemory));
+            }
+            else
+            {
+                digest = Convert.ToHexStringLower(SHA256.HashData(input));
+                input.Position = 0;
+            }
+            var item = new PayloadFile(file.Destination, fileLength, digest, file.Component);
             var key = Bundle.ContentKey(item);
-            bool unique = owners.TryAdd(key, file.Source);
+            bool unique = !owners.ContainsKey(key);
+            if (unique)
+            {
+                byte[]? cached = null;
+                if (inMemory is not null && cachedOwnerBytes + inMemory.Length <= MaxDedupOwnerCacheBytes)
+                {
+                    cached = inMemory;
+                    cachedOwnerBytes += inMemory.Length;
+                }
+                owners.Add(key, (file.Source, cached));
+            }
             using var portableEntry = portable is not null ? CreateEntry(portable, item.Path).Open() : null;
             if (!unique)
             {
-                string ownerPath = owners[key];
-                Paths.NoLinks(ownerPath);
-                using var owner = File.OpenRead(ownerPath);
-                long remaining = item.Bytes;
-                while (remaining > 0)
+                var (ownerPath, ownerBytes) = owners[key];
+                if (inMemory is not null && ownerBytes is not null)
                 {
-                    int count = (int)Math.Min(remaining, buffer.Length);
-                    input.ReadExactly(buffer.AsSpan(0, count));
-                    owner.ReadExactly(comparison.AsSpan(0, count));
-                    if (!buffer.AsSpan(0, count).SequenceEqual(comparison.AsSpan(0, count)))
+                    if (!inMemory.AsSpan().SequenceEqual(ownerBytes))
                         throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
-                    portableEntry?.Write(buffer, 0, count);
-                    remaining -= count;
+                    portableEntry?.Write(inMemory);
                 }
-                if (owner.ReadByte() != -1 || input.ReadByte() != -1)
-                    throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+                else
+                {
+                    Paths.NoLinks(ownerPath);
+                    using var owner = File.OpenRead(ownerPath);
+                    comparison ??= new byte[buffer.Length];
+                    if (inMemory is not null)
+                    {
+                        int offset = 0;
+                        while (offset < inMemory.Length)
+                        {
+                            int count = Math.Min(inMemory.Length - offset, comparison.Length);
+                            owner.ReadExactly(comparison.AsSpan(0, count));
+                            if (!inMemory.AsSpan(offset, count).SequenceEqual(comparison.AsSpan(0, count)))
+                                throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+                            offset += count;
+                        }
+                        if (owner.ReadByte() != -1)
+                            throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+                        portableEntry?.Write(inMemory);
+                    }
+                    else
+                    {
+                        long remaining = item.Bytes;
+                        while (remaining > 0)
+                        {
+                            int count = (int)Math.Min(remaining, buffer.Length);
+                            input.ReadExactly(buffer.AsSpan(0, count));
+                            owner.ReadExactly(comparison.AsSpan(0, count));
+                            if (!buffer.AsSpan(0, count).SequenceEqual(comparison.AsSpan(0, count)))
+                                throw new InvalidDataException($"Duplicate payload content changed: {item.Path}");
+                            portableEntry?.Write(buffer, 0, count);
+                            remaining -= count;
+                        }
+                        if (owner.ReadByte() != -1 || input.ReadByte() != -1)
+                            throw new InvalidDataException($"Duplicate payload length changed: {item.Path}");
+                    }
+                }
+            }
+            else if (inMemory is not null)
+            {
+                encoder.Write(inMemory);
+                portableEntry?.Write(inMemory);
             }
             else
             {
@@ -497,5 +977,83 @@ public static class PackageCompiler
         var entry = zip.CreateEntry(name, compression);
         entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
         return entry;
+    }
+
+    private sealed class SolidBrotliWriteStream : Stream
+    {
+        private readonly Stream output;
+        private BrotliEncoder encoder;
+        private readonly byte[] buffer = new byte[64 * 1024];
+        private bool disposed;
+
+        public SolidBrotliWriteStream(Stream output, int quality, int window)
+        {
+            this.output = output;
+            encoder = new BrotliEncoder(quality, window);
+        }
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override void Write(byte[] source, int offset, int count) => Write(source.AsSpan(offset, count));
+
+        public override void Write(ReadOnlySpan<byte> source)
+        {
+            while (!source.IsEmpty)
+            {
+                var status = encoder.Compress(source, buffer, out int consumed, out int written, isFinalBlock: false);
+                if (status == System.Buffers.OperationStatus.InvalidData)
+                    throw new InvalidDataException("Brotli compression failed.");
+                if (written > 0)
+                    output.Write(buffer, 0, written);
+                source = source[consumed..];
+            }
+        }
+
+        public override void Flush()
+        {
+            while (true)
+            {
+                var status = encoder.Flush(buffer, out int written);
+                if (written > 0)
+                    output.Write(buffer, 0, written);
+                if (status != System.Buffers.OperationStatus.DestinationTooSmall)
+                    break;
+            }
+            output.Flush();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !disposed)
+            {
+                disposed = true;
+                try
+                {
+                    while (true)
+                    {
+                        var status = encoder.Compress(ReadOnlySpan<byte>.Empty, buffer, out _, out int written, isFinalBlock: true);
+                        if (written > 0)
+                            output.Write(buffer, 0, written);
+                        if (status == System.Buffers.OperationStatus.Done)
+                            break;
+                        if (status == System.Buffers.OperationStatus.InvalidData)
+                            throw new InvalidDataException("Brotli finalization failed.");
+                    }
+                }
+                finally
+                {
+                    encoder.Dispose();
+                }
+            }
+            base.Dispose(disposing);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
     }
 }

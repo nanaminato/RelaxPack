@@ -140,9 +140,11 @@ try
         return RelaunchElevated(args);
     }
 
+    bool deferPayloadVerification = showDialogs && !preview;
+    bool payloadVerified = !deferPayloadVerification;
     using var executable = receiptUninstall ? null : File.OpenRead(Environment.ProcessPath!);
     Stream? uninstallerImage = null;
-    using var zip = executable is null ? null : Bundle.Open(executable, out uninstallerImage);
+    using var zip = executable is null ? null : Bundle.Open(executable, out uninstallerImage, verifyPayload: !deferPayloadVerification);
     using var cachedImage = uninstallerImage;
     var manifest = receiptUninstall
         ? machineReceipt ? Installer.ReadMachineUninstallReceipt(productId!)
@@ -484,6 +486,11 @@ try
 
             void ApplyTransaction(TextDialog.WizardUpgrade? upgrade, bool force)
             {
+                if (!payloadVerified && executable is not null && operation != "uninstall")
+                {
+                    Bundle.VerifyPayloadChecksum(executable);
+                    payloadVerified = true;
+                }
                 if (showDialogs && operation == "uninstall")
                     progress = OpenProgress(0);
                 Installer.Apply(directory, zip, manifest, operation, Log, cancellation.Token,

@@ -55,6 +55,7 @@
   "StudioBalanced": "Balanced",
   "StudioFastest": "Fastest build",
   "StudioSolidBrotliDedup": "Release (solid Brotli with deduplication)",
+  "StudioSolidBrotliMax": "Maximum (solid Brotli, BCJ, store bypass, cross-group dedup)",
   "StudioSolidBrotli": "Release (solid Brotli)",
   "StudioSmallest": "Smallest output",
   "StudioNoCompression": "No compression",

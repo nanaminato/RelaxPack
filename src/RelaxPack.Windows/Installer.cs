@@ -271,10 +271,11 @@ public static class Installer
             }
         string[] selected = available.Where(component => enabled.Contains(component.Id)).Select(component => component.Id).ToArray();
         verifyRuntime?.Invoke(RuntimeRequirement.ForSelection(manifest.RuntimeRequirements, enabled));
+        var selectedFiles = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray();
         var deployed = manifest with
         {
             Format = 1,
-            Files = manifest.Files.Where(file => file.Component is null || enabled.Contains(file.Component)).ToArray(),
+            Files = selectedFiles.Select(file => file.Stored || file.Bcj ? file with { Stored = false, Bcj = false } : file).ToArray(),
             Shortcuts = manifest.Shortcuts?.Where(item => item.Component is null || enabled.Contains(item.Component)).ToArray(),
             SelectedComponents = available.Length == 0 ? null : selected,
             OwnedRegistry = RegistryDeployment.Resolve(manifest.Registry, manifest.EnvironmentVariables, root),
@@ -312,7 +313,10 @@ public static class Installer
         try
         {
             int completed = 0;
-            Bundle.ReadFiles(zip!, manifest.Format, deployed.Files, StageFile, (file, owner) =>
+            var copyBuffer = new byte[128 * 1024];
+            long lastProgressTick = Environment.TickCount64;
+            long lastReportedBytes = 0;
+            Bundle.ReadFiles(zip!, manifest.Format, selectedFiles, StageFile, (file, owner) =>
             {
                 using var input = File.OpenRead(Paths.Under(staging, owner.Path));
                 StageFile(file, input);
@@ -324,9 +328,20 @@ public static class Installer
                 checkCancellation?.Invoke();
                 string target = Paths.Under(staging, file.Path);
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                using (var output = new FileStream(target, FileMode.CreateNew))
-                    CopyPayload(input, output, file, cancellationToken, checkCancellation, reportBytes, totalBytes, ref copiedBytes);
-                Verify(target, file);
+                var options = new FileStreamOptions
+                {
+                    Mode = FileMode.CreateNew,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    BufferSize = copyBuffer.Length,
+                    PreallocationSize = file.Bytes
+                };
+                string actualSha256;
+                using (var output = new FileStream(target, options))
+                    actualSha256 = CopyAndHashPayload(input, output, file, copyBuffer, cancellationToken, checkCancellation,
+                        reportBytes, totalBytes, ref copiedBytes, ref lastReportedBytes, ref lastProgressTick);
+                if (!actualSha256.Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"File has changed: {target}");
                 log($"Verified {file.Path}");
                 reportProgress?.Invoke(++completed, file.Path);
             }
@@ -524,7 +539,7 @@ public static class Installer
             }
             catch (IOException error) when ((error.HResult & 0xFFFF) is 32 or 33)
             {
-                throw new InstallFileInUseException(file.Path, error);
+                throw new InstallFileInUseException(file.Path, error, RestartManager.GetLockingProcesses(path));
             }
             catch (IOException error)
             {
@@ -655,6 +670,7 @@ public static class Installer
 
         var expected = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { Paths.ReceiptName };
         var parents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var toVerify = new List<(string Target, PayloadFile File)>(receipt.Files.Length);
         foreach (var file in receipt.Files)
         {
             if (file is null || file.Bytes < 0 || file.Sha256 is not { Length: 64 } || !file.Sha256.All(Uri.IsHexDigit))
@@ -667,6 +683,36 @@ public static class Installer
                 parents.Add(file.Path[..index]);
             Paths.NoLinks(target);
             if (!allowChanged && (!allowMissing || File.Exists(target)))
+                toVerify.Add((target, file));
+        }
+
+        if (toVerify.Count >= 8)
+        {
+            Exception? firstFailure = null;
+            Parallel.ForEach(toVerify, new ParallelOptions { MaxDegreeOfParallelism = Math.Min(Environment.ProcessorCount, 8) },
+                (item, state) =>
+                {
+                    if (Volatile.Read(ref firstFailure) is not null)
+                    {
+                        state.Stop();
+                        return;
+                    }
+                    try
+                    {
+                        Verify(item.Target, item.File, installed: true);
+                    }
+                    catch (Exception error)
+                    {
+                        Interlocked.CompareExchange(ref firstFailure, error, null);
+                        state.Stop();
+                    }
+                });
+            if (firstFailure is not null)
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(firstFailure);
+        }
+        else
+        {
+            foreach (var (target, file) in toVerify)
                 Verify(target, file, installed: true);
         }
 
@@ -687,36 +733,58 @@ public static class Installer
         return receipt;
     }
 
-    private static void CopyPayload(Stream input, Stream output, PayloadFile file, CancellationToken cancellationToken,
-        Action? checkCancellation, Action<long, long, string>? reportBytes, long totalBytes, ref long copiedBytes)
+    private static string CopyAndHashPayload(Stream input, Stream output, PayloadFile file, byte[] buffer,
+        CancellationToken cancellationToken, Action? checkCancellation, Action<long, long, string>? reportBytes,
+        long totalBytes, ref long copiedBytes, ref long lastReportedBytes, ref long lastProgressTick)
     {
+        const long minProgressBytes = 128 * 1024;
+        const long minProgressMs = 30;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         long remaining = file.Bytes;
-        Span<byte> buffer = stackalloc byte[16 * 1024];
         while (remaining > 0)
         {
             cancellationToken.ThrowIfCancellationRequested();
             checkCancellation?.Invoke();
-            int read = Bundle.ReadPayload(input, buffer[..(int)Math.Min(remaining, buffer.Length)]);
+            int read = Bundle.ReadPayload(input, buffer.AsSpan(0, (int)Math.Min(remaining, buffer.Length)));
             if (read == 0)
                 throw new InvalidDataException("Package entry was shorter than its manifest.");
-            output.Write(buffer[..read]);
+            output.Write(buffer, 0, read);
+            hash.AppendData(buffer, 0, read);
             remaining -= read;
             if (reportBytes is not null)
             {
                 copiedBytes += read;
-                reportBytes(copiedBytes, totalBytes, file.Path);
+                long now = Environment.TickCount64;
+                if (remaining == 0 || copiedBytes - lastReportedBytes >= minProgressBytes || now - lastProgressTick >= minProgressMs)
+                {
+                    lastReportedBytes = copiedBytes;
+                    lastProgressTick = now;
+                    reportBytes(copiedBytes, totalBytes, file.Path);
+                }
             }
         }
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
     internal static void Verify(string path, PayloadFile file, bool installed = false)
     {
-        using var input = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (input.Length != file.Bytes || !Convert.ToHexStringLower(SHA256.HashData(input)).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
+        using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 128 * 1024,
+            FileOptions.SequentialScan);
+        if (input.Length != file.Bytes || !HashFileStream(input).Equals(file.Sha256, StringComparison.OrdinalIgnoreCase))
         {
             if (installed)
                 throw new InstalledPayloadChangedException(path);
             throw new InvalidDataException($"File has changed: {path}");
         }
+    }
+
+    private static string HashFileStream(Stream stream)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024];
+        int read;
+        while ((read = stream.Read(buffer)) != 0)
+            hash.AppendData(buffer, 0, read);
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 }

@@ -109,8 +109,8 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
     {
         if (SchemaVersion != 1)
             throw ProjectValidation.Error("$.schemaVersion", "$.schemaVersion must be 1.");
-        if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "solidBrotli" or "solidBrotliDedup" or "none"))
-            throw ProjectValidation.Error("$.compression", "$.compression must be optimal, fastest, smallestSize, solidBrotli, solidBrotliDedup, or none.");
+        if (Compression is not (null or "optimal" or "fastest" or "smallestSize" or "solidBrotli" or "solidBrotliDedup" or "solidBrotliMax" or "none"))
+            throw ProjectValidation.Error("$.compression", "$.compression must be optimal, fastest, smallestSize, solidBrotli, solidBrotliDedup, solidBrotliMax, or none.");
         if (Product is null)
             throw ProjectValidation.Error("$.product", "$.product must contain id, name, version and publisher.");
         if (!Paths.IsProductId(Product.Id))
@@ -231,7 +231,9 @@ public sealed record Project(int SchemaVersion, Product Product, Source[] Source
 }
 
 public sealed record PayloadFile(string Path, long Bytes, string Sha256,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Component = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Stored = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Bcj = false);
 public sealed record InstalledDriverDevice(string DriverId, string InstanceId);
 
 public sealed record Manifest(int Format, Product Product, PayloadFile[] Files,

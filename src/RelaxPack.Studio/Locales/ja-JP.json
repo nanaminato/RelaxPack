@@ -55,6 +55,7 @@
   "StudioBalanced": "バランス",
   "StudioFastest": "ビルド速度優先",
   "StudioSolidBrotliDedup": "リリース（ソリッド Brotli、重複排除）",
+  "StudioSolidBrotliMax": "最大圧縮（ソリッド Brotli + BCJ + Store バイパス + グループ間重複排除）",
   "StudioSolidBrotli": "リリース（ソリッド Brotli）",
   "StudioSmallest": "ファイルサイズ優先",
   "StudioNoCompression": "圧縮なし",

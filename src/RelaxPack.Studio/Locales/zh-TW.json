@@ -55,6 +55,7 @@
   "StudioBalanced": "平衡",
   "StudioFastest": "最快建置",
   "StudioSolidBrotliDedup": "發行（固實 Brotli，群組內去重）",
+  "StudioSolidBrotliMax": "極限（固實 Brotli + BCJ + 高熵旁路 + 跨群組去重）",
   "StudioSolidBrotli": "發行（固實 Brotli）",
   "StudioSmallest": "最小輸出",
   "StudioNoCompression": "不壓縮",

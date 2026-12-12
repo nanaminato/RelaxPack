@@ -12,6 +12,7 @@ public static class Bundle
     private const int FooterSize = 56;
     public const int SolidFormat = 2;
     public const int DeduplicatedSolidFormat = 3;
+    public const int OptimizedSolidFormat = 4;
     public const string ManifestName = "manifest.json";
     public const ushort InstallerIconResourceId = 1;
 
@@ -37,33 +38,62 @@ public static class Bundle
         output.Write(footer);
     }
 
-    public static ZipArchive Open(FileStream input) => Open(input, GetPayloadEnd(input), out _);
+    public static ZipArchive Open(FileStream input, bool verifyPayload = true) =>
+        Open(input, GetPayloadEnd(input), out _, verifyPayload);
 
     // Both views share the input handle. Use them sequentially and keep the handle open.
-    public static ZipArchive Open(FileStream input, out Stream uninstallerImage)
+    public static ZipArchive Open(FileStream input, out Stream uninstallerImage, bool verifyPayload = true)
     {
         long end = GetPayloadEnd(input);
-        var archive = Open(input, end, out long payloadOffset);
+        var archive = Open(input, end, out long payloadOffset, verifyPayload);
         // Signed packages must retain the complete image to preserve Authenticode.
         uninstallerImage = new PayloadStream(input, 0, end == input.Length ? payloadOffset : input.Length);
         return archive;
     }
 
-    private static ZipArchive Open(FileStream input, long end, out long payloadOffset)
+    public static void VerifyPayloadChecksum(FileStream input)
+    {
+        long end = GetPayloadEnd(input);
+        ReadFooter(input, end, out long payloadOffset, out long length, out byte[] expectedHash);
+        using var view = new PayloadStream(input, payloadOffset, length);
+        if (!CryptographicOperations.FixedTimeEquals(HashStream(view), expectedHash))
+            throw new InvalidDataException("Package checksum mismatch.");
+    }
+
+    private static void ReadFooter(FileStream input, long end, out long payloadOffset, out long length, out byte[] expectedHash)
     {
         Span<byte> footer = stackalloc byte[FooterSize];
         if (end <= FooterSize)
             throw new InvalidDataException("Package footer is missing.");
         input.Position = end - FooterSize;
         input.ReadExactly(footer);
-        long length = BinaryPrimitives.ReadInt64LittleEndian(footer);
+        length = BinaryPrimitives.ReadInt64LittleEndian(footer);
         if (!footer[40..].SequenceEqual(Magic) || length <= 0 || length > end - FooterSize)
             throw new InvalidDataException("Package footer is invalid.");
         payloadOffset = end - FooterSize - length;
-        using var view = new PayloadStream(input, payloadOffset, length);
-        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(view), footer[8..40]))
-            throw new InvalidDataException("Package checksum mismatch.");
+        expectedHash = footer[8..40].ToArray();
+    }
+
+    private static ZipArchive Open(FileStream input, long end, out long payloadOffset, bool verifyPayload = true)
+    {
+        ReadFooter(input, end, out payloadOffset, out long length, out byte[] expectedHash);
+        if (verifyPayload)
+        {
+            using var view = new PayloadStream(input, payloadOffset, length);
+            if (!CryptographicOperations.FixedTimeEquals(HashStream(view), expectedHash))
+                throw new InvalidDataException("Package checksum mismatch.");
+        }
         return new ZipArchive(new PayloadStream(input, payloadOffset, length));
+    }
+
+    private static byte[] HashStream(Stream stream)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = new byte[128 * 1024];
+        int read;
+        while ((read = stream.Read(buffer)) != 0)
+            hash.AppendData(buffer, 0, read);
+        return hash.GetHashAndReset();
     }
 
     public static void CopyUnsignedEngine(FileStream setup, Stream destination)
@@ -111,7 +141,7 @@ public static class Bundle
         using var stream = entry.Open();
         var manifest = JsonSerializer.Deserialize(stream, PackJson.Default.Manifest)
             ?? throw new InvalidDataException("Package manifest is empty.");
-        if (manifest.Format is not (1 or SolidFormat or DeduplicatedSolidFormat) || manifest.Product is null || !Paths.IsProductId(manifest.Product.Id)
+        if (manifest.Format is not (1 or SolidFormat or DeduplicatedSolidFormat or OptimizedSolidFormat) || manifest.Product is null || !Paths.IsProductId(manifest.Product.Id)
             || !Paths.IsVersion(manifest.Product.Version) || manifest.Files is null || manifest.Files.Length == 0
             || (manifest.Format == 1 && zip.Entries.Count != manifest.Files.Length + 1))
             throw new InvalidDataException("Invalid package manifest.");
@@ -147,7 +177,10 @@ public static class Bundle
             if ((file.Component is not null && !components.Contains(file.Component))
                 || !paths.Add(file.Path) || file.Bytes < 0 || file.Sha256 is not { Length: 64 }
                 || !file.Sha256.All(Uri.IsHexDigit)
-                || (manifest.Format == 1 && zip.GetEntry("files/" + file.Path)?.Length != file.Bytes))
+                || (manifest.Format != OptimizedSolidFormat && (file.Stored || file.Bcj))
+                || (file.Stored && file.Bcj)
+                || (manifest.Format == 1 && zip.GetEntry("files/" + file.Path)?.Length != file.Bytes)
+                || (manifest.Format == OptimizedSolidFormat && file.Stored && zip.GetEntry(StoredEntryName(file.Sha256))?.Length != file.Bytes))
                 throw new InvalidDataException($"Invalid file record: {file.Path}");
         }
         if (manifest.Format is SolidFormat or DeduplicatedSolidFormat)
@@ -155,6 +188,32 @@ public static class Bundle
             var groups = manifest.Files.Select(file => SolidEntryName(file.Component)).Distinct(StringComparer.Ordinal).ToArray();
             if (zip.Entries.Count != groups.Length + 1 || groups.Any(name => zip.GetEntry(name) is not { Length: > 0 }))
                 throw new InvalidDataException("Invalid solid payload groups.");
+        }
+        else if (manifest.Format == OptimizedSolidFormat)
+        {
+            var expectedEntries = new HashSet<string>(StringComparer.Ordinal) { ManifestName };
+            var baseKeys = new HashSet<(long, string)>();
+            foreach (var file in manifest.Files)
+            {
+                if (file.Stored)
+                {
+                    expectedEntries.Add(StoredEntryName(file.Sha256));
+                }
+                else if (file.Component is null)
+                {
+                    baseKeys.Add(ContentKey(file));
+                    expectedEntries.Add(SolidEntryName(null));
+                }
+            }
+            foreach (var file in manifest.Files)
+            {
+                if (!file.Stored && file.Component is not null && !baseKeys.Contains(ContentKey(file)))
+                    expectedEntries.Add(SolidEntryName(file.Component));
+            }
+            if (zip.Entries.Count != expectedEntries.Count
+                || expectedEntries.Any(name => zip.GetEntry(name) is null)
+                || expectedEntries.Any(name => name.StartsWith("solid/", StringComparison.Ordinal) && zip.GetEntry(name)!.Length <= 0))
+                throw new InvalidDataException("Invalid optimized solid payload entries.");
         }
         if (!manifest.Files.Any(file => file.Component is null))
             throw new InvalidDataException("Package has no base installation files.");
@@ -190,6 +249,9 @@ public static class Bundle
     public static string SolidEntryName(string? component) =>
         component is null ? "solid/base.br" : "solid/components/" + component.ToLowerInvariant() + ".br";
 
+    public static string StoredEntryName(string sha256) =>
+        "stored/" + sha256.ToLowerInvariant();
+
     public static (long Bytes, string Sha256) ContentKey(PayloadFile file) =>
         (file.Bytes, file.Sha256.ToLowerInvariant());
 
@@ -197,6 +259,77 @@ public static class Bundle
     public static void ReadFiles(ZipArchive zip, int format, PayloadFile[] files, Action<PayloadFile, Stream> read,
         Action<PayloadFile, PayloadFile> reuse)
     {
+        if (format == OptimizedSolidFormat)
+        {
+            var storedOwners = new Dictionary<(long, string), PayloadFile>();
+            foreach (var file in files)
+            {
+                if (!file.Stored)
+                    continue;
+                var key = ContentKey(file);
+                if (storedOwners.TryGetValue(key, out var owner))
+                {
+                    reuse(file, owner);
+                    continue;
+                }
+                using var input = zip.GetEntry(StoredEntryName(file.Sha256))!.Open();
+                read(file, input);
+                VerifyEnd(input);
+                storedOwners.Add(key, file);
+            }
+
+            var baseOwners = new Dictionary<(long, string), PayloadFile>();
+            var solidGroups = files.Where(file => !file.Stored)
+                .GroupBy(file => SolidEntryName(file.Component), StringComparer.Ordinal)
+                .OrderBy(group => group.Key == SolidEntryName(null) ? 0 : 1)
+                .ToArray();
+
+            foreach (var group in solidGroups)
+            {
+                bool isBase = group.Key == SolidEntryName(null);
+                var groupList = group.ToArray();
+                bool needsSolidStream = isBase || groupList.Any(file => !baseOwners.ContainsKey(ContentKey(file)));
+                if (!needsSolidStream)
+                {
+                    foreach (var file in groupList)
+                        reuse(file, baseOwners[ContentKey(file)]);
+                    continue;
+                }
+
+                using var input = new BrotliStream(zip.GetEntry(group.Key)!.Open(), CompressionMode.Decompress);
+                var groupOwners = new Dictionary<(long, string), PayloadFile>();
+                foreach (var file in groupList)
+                {
+                    var key = ContentKey(file);
+                    if (groupOwners.TryGetValue(key, out var localOwner))
+                    {
+                        reuse(file, localOwner);
+                        continue;
+                    }
+                    if (!isBase && baseOwners.TryGetValue(key, out var baseOwner))
+                    {
+                        reuse(file, baseOwner);
+                        continue;
+                    }
+
+                    if (file.Bcj)
+                    {
+                        using var decoded = new BcjFilter.DecodeStream(input, file.Bytes);
+                        read(file, decoded);
+                    }
+                    else
+                    {
+                        read(file, input);
+                    }
+                    groupOwners.Add(key, file);
+                    if (isBase)
+                        baseOwners.TryAdd(key, file);
+                }
+                VerifyEnd(input);
+            }
+            return;
+        }
+
         if (format is SolidFormat or DeduplicatedSolidFormat)
         {
             foreach (var group in files.GroupBy(file => SolidEntryName(file.Component), StringComparer.Ordinal))
@@ -259,7 +392,9 @@ public static class Bundle
 
         public override int Read(Span<byte> buffer)
         {
-            file.Position = offset + position;
+            long target = offset + position;
+            if (file.Position != target)
+                file.Position = target;
             int read = file.Read(buffer[..(int)Math.Min(buffer.Length, length - position)]);
             position += read;
             return read;
