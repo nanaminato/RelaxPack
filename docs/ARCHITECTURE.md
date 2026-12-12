@@ -2,13 +2,13 @@
 
 [简体中文](zh-CN/ARCHITECTURE.md)
 
-Studio and CLI depend on Compiler, Core, and optional DotNet integration. Windows implements the engine's file transaction. Bootstrapper handles arguments, integrity checks, localized prompts, and progress output. Core provides the same path rules and generated JSON serializers for the compiler and engine.
+CLI depends on Compiler, Core, and optional DotNet integration. Windows implements the engine's file transaction. Bootstrapper handles arguments, integrity checks, localized prompts, and progress output. Core provides the same path rules and generated JSON serializers for the compiler and engine.
 
-Studio uses a WPF sidebar to navigate the shared project model and build controls. Setup uses themed Windows common controls with a larger heading and action row across its localized dialogs. Its native manifest requests the caller's privileges, and the existing machine installation flow requests elevation when required. Silent deployment uses the same Bootstrapper without opening these dialogs.
+Setup uses themed Windows common controls with a larger heading and action row across its localized dialogs. Its native manifest requests the caller's privileges, and the existing machine installation flow requests elevation when required. Silent deployment uses the same Bootstrapper without opening these dialogs.
 
 The compiler writes a deterministic archive using Deflate or solid Brotli for fixed inputs and engine bytes. It appends the archive and a length/SHA-256/magic footer to the PE. For signed output, the footer ends at the start of the PE certificate table. The footer and file hashes detect corruption. The Windows Authenticode policy establishes publisher trust when a valid trusted signature is present. Signing runs on the completed installer before checksums are written.
 
-Native AOT x64 is the default engine because a working native executable was substantially smaller than the compressed self-contained .NET fallback. The latter remains an experimentally verified packaging option but extracts native components at startup. Studio's WPF dependencies are separate from both engines.
+Native AOT x64 is the default engine because a working native executable was substantially smaller than the compressed self-contained .NET fallback. The latter remains an experimentally verified packaging option but extracts native components at startup.
 
 The x64 Native AOT engine built from `b259763` occupies 5,146,112 bytes. Nine `--version` invocations from a Windows Home x64 tool bundle had a wall-clock median of 14.59 ms and a range of 12.21–375.87 ms. This measures process startup and version output on one machine.
 
@@ -54,7 +54,6 @@ On Windows build 26300, a local workspace test copied a Windows executable, laun
 
 - Interactive UAC and machine-scope Windows Settings acceptance on Windows Home remain open. The elevated Windows runner exercised service registration and removal against the real Service Control Manager. Windows 10 Settings still needs a separate check.
 - Per-user registry deployment supports REG_SZ, REG_EXPAND_SZ, REG_DWORD, and REG_QWORD. Other registry value types, general machine-scope shell and registry integration, and PATH merging remain open. Automatic service restart and service accounts other than the supported LocalService remain outside the verified scope. Per-user registry and shortcut deployment use forward recovery after application commit. Desktop and Start-menu folder redirection changes during an existing installation remain unverified. Optional file components support CLI selection, localized graphical prompts and a recorded selection for upgrade and repair.
-- Studio's tabs, forms, help, table headers, confirmation prompts and application-level diagnostics support English, Simplified Chinese, Traditional Chinese and Japanese. Underlying SDK, compiler and operating system messages retain their original wording. Studio remembers the interface language selected by the user. The System language option follows the Windows UI culture. `RELAXPACK_LANGUAGE` overrides the startup choice for that process. Studio forwards the active language to the built installer's preview.
 - Application-specific apphost search settings, registered nonstandard machine runtime locations, and a broader publish compatibility matrix.
 - Authenticode acceptance with a trusted release certificate and timestamp service, and complete interruption/power-loss coverage.
 
@@ -67,15 +66,3 @@ On Windows 11 Home x64, a non-elevated token ran the machine-scope service examp
 On Windows 11 Home x64 build 26300, Bootstrapper 0.1.2 showed the All users confirmation for a freshly built machine-scope service fixture launched without elevation. Cancelling that confirmation returned exit code 5 and left no Program Files product container, HKLM Installed Apps entry, or SCM service. This check ends before Windows displays its UAC prompt.
 
 On Windows 11 Home x64 build 26300, RelaxPack imported a published framework-dependent .NET 10 console application's x86 prerequisite from its output. Setup rejected an x64 runtime root assigned to `DOTNET_ROOT_X86` before staging. With that variable pointing to an absent directory, Setup accepted the private x86 runtime supplied via `DOTNET_ROOT(x86)`. The installed application reported an x86 process and the host trace confirmed the private root. Silent uninstall removed the fixture.
-
-## Studio desktop acceptance
-
-On Windows 11 Home x64, Studio loaded a project with a `REG_DWORD` value, changed its type to `REG_QWORD` in the Registry tab, and saved `qword: true` with the original decimal value. The CLI validated and compiled the saved JSON. The resulting Setup wrote `4294967295` as `REG_QWORD` under HKCU and removed the owned value and installation directory during silent uninstall.
-
-On Windows x64 build 26300, Studio imported a plain payload directory, enabled current-user Installed Apps registration, selected smallest-output compression, saved the project, and built Setup.exe from the Build tab. The CLI validated the saved JSON and built the same project using the same Native AOT engine. Both installers had SHA-256 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`.
-
-For .NET import, Studio opened two-project `.slnx` and legacy `.sln` fixtures, selected a project, and saved its metadata and relative publish source. The CLI compiled the saved projects, and the resulting installers installed, ran, and uninstalled the selected console application.
-
-On Windows x64, CLI import of a console project with MSBuild `ApplicationIcon` wrote a project-relative `.ico` path even though the packaging project lived in a sibling directory. Windows extracted pixel-identical 32 × 32 icons from the published apphost and the compiled Native AOT Setup.exe.
-
-Studio's Build page signed the plain-files example with Windows SDK SignTool and a temporary self-signed certificate. The emitted installer exposed the expected signer thumbprint, and CLI inspection verified its payload and the SHA-256 recorded after signing. Windows did not report the temporary signer as trusted. The test removed the certificate and its private key afterward.

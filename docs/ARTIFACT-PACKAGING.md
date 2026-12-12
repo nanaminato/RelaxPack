@@ -6,14 +6,14 @@ RelaxPack packages one or more prebuilt Windows output directories into an insta
 
 ## Distribution modes
 
-- The default tools bundle includes a prebuilt CLI, optional Studio, and a Native AOT Bootstrapper for the matching architecture. The CLI requires .NET 11 Runtime, Studio requires .NET 11 Desktop Runtime, and building RelaxPack from source requires the SDK.
+- The default tools bundle includes a prebuilt CLI and a Native AOT Bootstrapper for the matching architecture. The CLI requires .NET 11 Runtime, and building RelaxPack from source requires the SDK.
 - Use `publish-tools.ps1 -SelfContained` to produce an optional tools bundle that includes the runtime. Both bundles use the same native Bootstrapper. Project configuration determines the application's runtime requirements in the generated Setup.
 - Windows x64 and ARM64 CI publishes and verifies the framework-dependent tools bundle by default. A manual workflow run can also publish and verify the self-contained bundle. Initial acceptance uses Windows with the required runtime already configured.
 
 ## First phase
 
 - Keep the existing JSON configuration, compiler, and installation transaction. Express multiple applications through source mappings and explicit shortcut, service, and launch settings.
-- The CLI's `init` command creates a project from a directory. Use `--entry` to select an EXE in that directory and infer framework requirements from its adjacent runtimeconfig. Studio uses the same model when importing a folder and can explicitly import runtime requirements from an EXE. Inspection only reads the published artifacts.
+- The CLI's `init` command creates a project from a directory. Use `--entry` to select an EXE in that directory and infer framework requirements from its adjacent runtimeconfig. Inspection only reads the published artifacts.
 - Remove source-project inspection, import, and publishing. Old CLI invocations return `USAGE` and migration guidance. Test scripts build fixtures before calling RelaxPack.
 - `compile PROJECT OUTPUT` finds the Bootstrapper near the CLI or in the tools bundle's engine directory. `compile PROJECT ENGINE OUTPUT` still lets scripts pin an engine. The output path must be unused.
 - Add machine-readable `capabilities` for discovering commands and configuration versions. Preserve existing JSON output shapes, diagnostics, and exit codes.

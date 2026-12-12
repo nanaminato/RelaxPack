@@ -1,7 +1,7 @@
 param([string] $Root = $PSScriptRoot)
 
 $ErrorActionPreference = 'Stop'
-foreach ($project in 'Localization', 'Studio') {
+foreach ($project in 'Localization') {
     $reference = $null
     foreach ($language in 'en-US', 'zh-CN', 'zh-TW', 'ja-JP') {
         $path = Join-Path $Root "src/RelaxPack.$project/Locales/$language.json"
@@ -30,10 +30,6 @@ foreach ($project in 'Localization', 'Studio') {
                 ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
             if (($expected -join ',') -cne ($actual -join ',')) {
                 throw "Placeholder mismatch for '$key' in $path."
-            }
-            if ($project -eq 'Studio' -and $expected.Count) {
-                $maxIndex = ($expected | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum
-                [void][string]::Format($messages[$key], [object[]]::new($maxIndex + 1))
             }
         }
     }

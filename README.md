@@ -2,20 +2,19 @@
 
 [English](README.en.md)
 
-RelaxPack 是独立的 Windows 打包工具，可将一个或多个已构建的文件目录打包成 `Setup.exe`，也可同时生成便携 ZIP。CLI 用于自动化，CLI 与可选的 WPF Studio 共用 JSON 项目格式和编译器。可以从[普通文件示例](examples/files/project.json)或现有应用发布目录开始。
+RelaxPack 是独立的 Windows 打包工具，可将一个或多个已构建的文件目录打包成 `Setup.exe`，也可同时生成便携 ZIP。所有配置与打包统一通过 CLI 完成。可以从[普通文件示例](examples/files/project.json)或现有应用发布目录开始。
 
 ## Windows 工具包
 
-按系统架构解压 CI 产物 `relaxpack-tools-win-x64` 或 `relaxpack-tools-win-arm64`，保留其中的目录结构。用 `studio/RelaxPack.Studio.exe` 打开 `example/project.json`，在构建选项卡选择 **Build setup**。Studio 会查找同一工具包中的引擎，默认输出到 `%LOCALAPPDATA%/RelaxPack/Builds`。可以浏览选择其他路径，也可以输入相对于项目目录的路径。
+按系统架构解压 CI 产物 `relaxpack-tools-win-x64` 或 `relaxpack-tools-win-arm64`，保留其中的目录结构。CLI 会自动查找同一工具包中的引擎。
 
-默认工具包中的 CLI 需要同架构的 .NET 11 Runtime，Studio 需要 .NET 11 Desktop Runtime。工具包内附原生 Bootstrapper。使用 `publish-tools.ps1 -SelfContained`，或手动运行 Windows 工作流时选择 `publish_self_contained`，可生成后缀为 `-self-contained` 的自包含工具包。[Windows 工具工作流](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml)
+默认工具包中的 CLI 需要同架构的 .NET 11 Runtime，工具包内附原生 Bootstrapper。使用 `publish-tools.ps1 -SelfContained`，或手动运行 Windows 工作流时选择 `publish_self_contained`，可生成后缀为 `-self-contained` 的自包含工具包。[Windows 工具工作流](https://github.com/nanaminato/RelaxPack/actions/workflows/windows.yml)
 
 ```powershell
 .\cli\RelaxPack.Cli.exe compile example/project.json example-output
-.\studio\RelaxPack.Studio.exe example/project.json
 ```
 
-Studio 的 **导入文件夹** 使用现成的构建产物，**导入运行时要求** 从所选 EXE 及其相邻运行时配置中读取受支持的 .NET 要求。Studio 会记住所选界面语言。选用系统语言时遵循 Windows 设置，`RELAXPACK_LANGUAGE` 可覆盖当前进程的启动语言。内置语言目录位于 `src/RelaxPack.Localization/Locales` 和 `src/RelaxPack.Studio/Locales`，构建时会嵌入相应产物。发布前可用 `./verify-locales.ps1` 检查消息键和占位符。
+内置语言目录位于 `src/RelaxPack.Localization/Locales`，构建时会嵌入相应产物。发布前可用 `./verify-locales.ps1` 检查消息键和占位符。
 
 <a name="publish-and-verify-a-tools-bundle"></a>
 
@@ -35,7 +34,7 @@ ARM64 发布的两个命令都使用 `win-arm64`，验证时使用 `arm64`。验
 | --- | --- |
 | 发布 Native AOT Bootstrapper | 查看 `publish-engine.ps1` 的 `dotnet publish` 输出，检查 SDK、MSVC 工具集和目标架构的 Windows SDK。 |
 | 找不到 Bootstrapper 或 PE 架构不匹配 | 检查第一步的输出，确保第二步的 `-Engine` 和 `-Runtime` 匹配。 |
-| 发布 CLI 或 Studio | 根据阶段标题找到项目和输出目录，查看首条还原或构建错误。 |
+| 发布 CLI | 根据阶段标题找到项目和输出目录，查看首条还原或构建错误。 |
 | 组装工具包 | 检查 `engine/RelaxPack.Bootstrapper.exe`、`example/` 和 `SKILL.md`。CLI 按相对位置发现引擎。 |
 | 工具包冒烟测试 | 以相同架构和运行时打包方式重跑 `verify-tools.ps1`，查看失败断言及输出目录内的项目或 Setup。 |
 
@@ -51,12 +50,11 @@ dotnet $cli compile examples/files/project.json out/engine/RelaxPack.Bootstrappe
 .\out\example\Example.PlainFiles-1.0-Setup.exe --silent --directory "$PWD/out/example-install"
 .\out\example\Example.PlainFiles-1.0-Setup.exe --silent --directory "$PWD/out/example-install" --uninstall
 dotnet src/RelaxPack.Tests/bin/Release/net11.0/RelaxPack.Tests.dll out/engine/RelaxPack.Bootstrapper.exe out/tests
-dotnet run --project src/RelaxPack.Studio -c Release
 ```
 
 每次都使用新的输出目录。安装程序按产品 ID 和安装目录匹配收据。保留对应版本的 Setup 以便修复，把可修改的用户数据存到独立目录。发现安装目录内有意外文件或内容已被修改时，引擎会停止并保留这些文件。安装、升级和修复在暂存前按所选载荷的未压缩大小检查目标卷的可用空间。
 
-在 JSON 中设置 `compression`，或在 Studio 选择载荷压缩方式。默认 `optimal` 使用均衡的逐文件 Deflate，`fastest` 优先构建速度，`smallestSize` 优先减小文件，`none` 直接存储原始字节。
+在 JSON 中设置 `compression` 选择载荷压缩方式。默认 `optimal` 使用均衡的逐文件 Deflate，`fastest` 优先构建速度，`smallestSize` 优先减小文件，`none` 直接存储原始字节。
 
 - `solidBrotli` 需要 Bootstrapper 0.1.9 或更高版本，使用包格式 2。基础载荷和每个组件分别使用一个 Brotli 流。Setup 验证载荷校验和，并只解压选中的组，在提交前验证每个文件的 SHA-256。
 - `solidBrotliDedup` 需要 Bootstrapper 0.1.10 或更高版本，使用包格式 3。同组中长度和 SHA-256 都相同的文件还要逐字节比对，确认后仅存储一份。Setup 将各路径恢复为独立文件并在暂存中验证。
@@ -88,9 +86,7 @@ dotnet run --project src/RelaxPack.Studio -c Release
 
 安装向导和通用确认窗口可以拖动边框调整大小，内容区域和底部按钮随窗口重排。错误详情会换行，可滚动查看并复制完整路径。若安装文件与收据不一致，请从与原安装匹配的可信备份恢复文件后重试。
 
-Studio 支持表单和 JSON 编辑、文件计划预览以及使用已发布的 Bootstrapper 构建。若输出目录已存在，Studio 为本次构建创建子目录。**打开输出** 指向当前项目和输出路径下最近一次成功构建。将项目 JSON 保存在源目录内时，Studio 会添加排除项。另存为会按新位置重新计算源和安装图标的相对路径。
-
-使用 **预览已构建的安装程序** 查看介绍、许可、路径编辑器和组件提示。`Setup.exe --preview --language ja-JP` 可指定预览语言。`--silent --preview` 验证嵌入清单后退出。Studio 也可用当前编辑内容构建临时的未签名预览，预览退出后清理临时文件。
+`Setup.exe --preview --language ja-JP` 可指定预览语言，查看介绍、许可、路径编辑器和组件提示。`--silent --preview` 验证嵌入清单后退出。
 
 更多内容见 [Agent 打包技能](skills/relaxpack/SKILL.md)和[产物打包设计](docs/zh-CN/ARTIFACT-PACKAGING.md)。
 
@@ -115,7 +111,7 @@ Studio 支持表单和 JSON 编辑、文件计划预览以及使用已发布的 
 
 `compile` 成功后返回有序的 `artifacts`，并在 `artifactDetails` 中给出各文件的绝对 `path`、`bytes` 和小写 `sha256`，覆盖 Setup、可选 ZIP 和 `SHA256SUMS.txt`。JSON 解析或反序列化错误以 `INVALID_PROJECT` 报告，`diagnostic.path` 是属性路径，`line` 和 `byteColumn` 是从 1 开始的 UTF-8 位置，未知时为 `null`。语义错误在可定位时给出路径，行和列为 `null`。
 
-`inspect --runtime-requirements APP_EXE` 读取 Windows apphost 及相邻或内嵌的运行时配置，返回受支持的框架要求数组，无法推断时返回 `null`。`inspect --deployment EXE` 还报告部署类型、架构、单文件标记和诊断。运行 `init --entry EXE` 时，未确认的元数据会出现在 `warnings` 中。Studio 的 **扫描包中的应用程序** 会应用源过滤规则，将推断出的要求分配给应用所在组件。为 .NET Framework 构建的程序报告 `net-framework` 和 `targetFramework`，并以 `LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED` 提示旧版运行时不在 Setup 的现代 .NET 检查范围内。
+`inspect --runtime-requirements APP_EXE` 读取 Windows apphost 及相邻或内嵌的运行时配置，返回受支持的框架要求数组，无法推断时返回 `null`。`inspect --deployment EXE` 还报告部署类型、架构、单文件标记和诊断。运行 `init --entry EXE` 时，未确认的元数据会出现在 `warnings` 中。为 .NET Framework 构建的程序报告 `net-framework` 和 `targetFramework`，并以 `LEGACY_FRAMEWORK_RUNTIME_NOT_CHECKED` 提示旧版运行时不在 Setup 的现代 .NET 检查范围内。
 
 ### 驱动检查
 
@@ -136,7 +132,7 @@ Studio 支持表单和 JSON 编辑、文件计划预览以及使用已发布的 
 
 ## 为安装包签名
 
-使用未签名的 Bootstrapper 编译，并提供 Windows SDK SignTool、当前用户“个人”存储中具有可访问私钥的代码签名证书和可选的 RFC 3161 时间戳服务。CLI 与 Studio 均支持这些选项。省略 `--timestamp` 可离线签名。RelaxPack 在签名后生成校验和，SignTool 失败时会丢弃暂存输出。
+使用未签名的 Bootstrapper 编译，并提供 Windows SDK SignTool、当前用户“个人”存储中具有可访问私钥的代码签名证书和可选的 RFC 3161 时间戳服务。省略 `--timestamp` 可离线签名。RelaxPack 在签名后生成校验和，SignTool 失败时会丢弃暂存输出。
 
 ```powershell
 dotnet $cli compile project.json out/engine/RelaxPack.Bootstrapper.exe out/signed `
@@ -150,7 +146,7 @@ Setup 必须能打开指定的新日志文件才开始部署。日志中的 `RES
 
 打包时可在项目 JSON 中设置 `"folderPicker": "classic"`，或给 `relaxpack compile` 加 `--folder-picker classic`。默认是 `modern`，使用 Windows 大窗口。命令行参数优先于项目设置。安装向导只显示一个「浏览…」按钮。 显式设置文件夹选择器需要 Bootstrapper 0.1.10 或更高版本。
 
-Studio 的 **安装程序消息** 对应 `installerCatalogs`，可按语言和消息键嵌入自定义文案。以下配置添加法语完成消息。
+通过 `installerCatalogs` 可按语言和消息键嵌入自定义安装程序文案。以下配置添加法语完成消息。
 
 ```json
 "installerCatalogs": [
@@ -186,11 +182,11 @@ Setup 校验收据所记录的快捷方式、注册表值和环境变量后才�
 
 ### .NET 运行时
 
-`init --entry EXE` 和 Studio 可从受支持的相邻或内嵌元数据推断要求。发布产物已自包含时使用自带运行时。旧版策略、预览版、自定义框架和无法识别的部署元数据需要手动核对。框架依赖应用用 `runtimeRequirements` 声明要求，例如 x64 WPF 应用可同时要求 `Microsoft.NETCore.App` 和 `Microsoft.WindowsDesktop.App`，并设置 `minimumVersion` 和 `architecture`。
+`init --entry EXE` 可从受支持的相邻或内嵌元数据推断要求。发布产物已自包含时使用自带运行时。旧版策略、预览版、自定义框架和无法识别的部署元数据需要手动核对。框架依赖应用用 `runtimeRequirements` 声明要求，例如 x64 WPF 应用可同时要求 `Microsoft.NETCore.App` 和 `Microsoft.WindowsDesktop.App`，并设置 `minimumVersion` 和 `architecture`。
 
 普通用户安装优先检查 `DOTNET_ROOT_<ARCH>`、64 位 Windows 上供 x86 使用的 `DOTNET_ROOT(x86)`，以及 `DOTNET_ROOT`。存在但不兼容的覆盖目录会导致检查失败。之后会检查 HKLM 32 位注册表视图中对应架构的 InstallLocation，缺少注册时检查 Windows 标准目录。计算机范围及提升后的 Setup 跳过环境变量覆盖。Setup 在安装和修复前检查所选稳定运行时的必要文件，卸载可以在运行时被移除后进行。
 
-Studio 的 **运行时** 页面支持 `Disable`（写入 `exactVersion: true`）、`LatestPatch`（仅补丁范围）及 `Minor`、`LatestMinor`、`Major`、`LatestMajor`（写入相应的 `rollForward`）。导入保留 runtimeconfig 中的策略和按框架覆盖，未指定时使用 .NET 的 `Minor` 默认值。[.NET 运行时版本选择](https://learn.microsoft.com/en-us/dotnet/core/versions/selection)
+运行时策略支持 `Disable`（写入 `exactVersion: true`）、`LatestPatch`（仅补丁范围）及 `Minor`、`LatestMinor`、`Major`、`LatestMajor`（写入相应的 `rollForward`）。导入保留 runtimeconfig 中的策略和按框架覆盖，未指定时使用 .NET 的 `Minor` 默认值。[.NET 运行时版本选择](https://learn.microsoft.com/en-us/dotnet/core/versions/selection)
 
 ## Windows 验收
 
@@ -208,7 +204,7 @@ CI 提供对应架构的 `relaxpack-no-dotnet-vm-kit`。将内容复制到干净
 
 ### Windows 服务验收
 
-[服务示例](examples/windows-service/project.json)打包自包含的 Native AOT 服务。先发布与 Bootstrapper 同架构的服务，再用 CLI 或 Studio 构建。
+[服务示例](examples/windows-service/project.json)打包自包含的 Native AOT 服务。先发布与 Bootstrapper 同架构的服务，再用 CLI 构建。
 
 ```powershell
 dotnet publish examples/windows-service/Example.Service.csproj -c Release -r win-x64 -p:PublishAot=true -p:DebugType=None -o out/service-example-publish

@@ -7,7 +7,6 @@
     <Project Path="src/RelaxPack.Tests/RelaxPack.Tests.csproj" />
     <Project Path="src/RelaxPack.Windows/RelaxPack.Windows.csproj" />
     <Project Path="src/RelaxPack.DotNet/RelaxPack.DotNet.csproj" />
-    <Project Path="src/RelaxPack.Studio/RelaxPack.Studio.csproj" />
     <Project Path="src/RelaxPack.Localization/RelaxPack.Localization.csproj" />
   </Folder>
 </Solution>

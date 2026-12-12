@@ -2,13 +2,13 @@
 
 [English](../ARCHITECTURE.md)
 
-Studio 和 CLI 依赖 Compiler、Core 和可选的 DotNet 集成。Windows 实现引擎的文件事务。Bootstrapper 处理命令行参数、完整性校验、本地化提示和进度输出。Core 为编译器和引擎提供相同的路径规则和生成的 JSON 序列化器。
+CLI 依赖 Compiler、Core 和可选的 DotNet 集成。Windows 实现引擎的文件事务。Bootstrapper 处理命令行参数、完整性校验、本地化提示和进度输出。Core 为编译器和引擎提供相同的路径规则和生成的 JSON 序列化器。
 
-Studio 使用 WPF 侧栏访问共享的项目模型和构建选项。Setup 使用带主题的 Windows 通用控件。原生清单默认使用调用者权限，计算机范围安装按需请求提升。静默部署使用同一个 Bootstrapper。
+Setup 使用带主题的 Windows 通用控件。原生清单默认使用调用者权限，计算机范围安装按需请求提升。静默部署使用同一个 Bootstrapper。
 
 固定输入和引擎字节会生成确定性的 Deflate 或固实 Brotli 归档。编译器将归档及包含长度、SHA-256 和魔数的尾部结构附加到 PE。签名包的尾部结束于 PE 证书表之前。尾部和文件哈希用于检测损坏，发布者信任由 Windows Authenticode 策略建立。安装程序组装完成后签名，最后写出校验和。
 
-默认引擎是 x64 Native AOT。实验性的压缩自包含 .NET 引擎体积更大，启动时会解出原生组件。Studio 的 WPF 依赖独立于两种引擎。
+默认引擎是 x64 Native AOT。实验性的压缩自包含 .NET 引擎体积更大，启动时会解出原生组件。
 
 | x64 引擎版本 | 大小（字节） | Windows Home 上的启动测量 |
 | --- | ---: | --- |
@@ -58,18 +58,8 @@ Windows 验收在升级暂存完成、进入安装前操作时终止 Setup 进�
 - 应用专用的 apphost 搜索设置、非标准机器运行时注册位置，以及更广的发布兼容矩阵。
 - 使用可信发布证书及时间戳服务的 Authenticode 验收，以及完整的中断和断电覆盖。
 
-Studio 支持英语、简体中文、繁体中文和日语。SDK、编译器及操作系统消息保留原文。Studio 记住界面语言，可跟随 Windows UI 语言，也可用 `RELAXPACK_LANGUAGE` 覆盖当前进程的启动选择。预览安装程序时会传入当前语言。
-
 Windows Home x64 已验证普通 WPF 示例的图形安装和完成页启动。下游项目还验证了 Viewer 的图形安装、可选桌面快捷方式、完成页启动和缓存卸载，并验证框架依赖和自包含部署与 Inno Setup 间的静默迁移及回退。[下游验收产物](https://github.com/nanaminato/RelaxDesk/actions/runs/47130071325#artifacts)
 
 Windows 11 Home x64 的“已安装的应用”显示了普通文件示例的名称、版本、发布者、1.00 KB 估算大小和默认图标。缓存引擎可静默移除示例及注册值。普通令牌调用计算机服务示例的静默安装、包内静默卸载或引擎的机器收据卸载时，三者均以退出码 4 拒绝，服务、目录及 HKLM 登记均未创建。
 
 Windows 11 Home x64 build 26300 上，Bootstrapper 0.1.2 可显示“所有用户”确认，取消后以 5 退出。这项测试止于 UAC 提示之前。同一系统上，框架依赖 .NET 10 控制台示例被正确识别为 x86。`DOTNET_ROOT_X86` 指向现有 x64 目录时被拒绝，指向缺失目录时可通过 `DOTNET_ROOT(x86)` 加载私有 x86 运行时。应用进程和宿主跟踪均确认了实际选择。
-
-## Studio 桌面验收
-
-- 注册表将 `REG_DWORD` 切换至 `REG_QWORD` 后，原十进制值和 `qword: true` 得以保留。生成的 Setup 将 `4294967295` 写为 HKCU 下的 `REG_QWORD`，静默卸载移除注册值与安装目录。
-- 在 Windows x64 build 26300，导入普通文件、启用用户应用登记并选择最小体积压缩后，CLI 和 Studio 使用相同的 Native AOT 引擎生成了相同的 Setup。SHA-256 为 `12FEE09E9EA274738A953E998F5EC179AC9B37419B0C736FE020D26B923C3281`。
-- 从含多个项目的 `.slnx` 和旧式 `.sln` 导入时，Studio 保存了所选项目的元数据和相对发布源路径。CLI 编译后成功安装、运行和卸载选中的控制台应用。
-- CLI 从具有 `ApplicationIcon` 的 MSBuild 项目导入了相对 ICO 路径，即使打包工程位于同级目录。从应用 apphost 和 Native AOT Setup 提取出的 32 × 32 图标逐像素一致。
-- Studio 用 SignTool 和临时自签名证书为普通文件示例签名。签名者指纹、包内容与签名后 SHA-256 均通过检查。Windows 将临时签名者显示为不受信任。测试结束后清理证书及其私钥。

@@ -15,7 +15,7 @@ $cli = Join-Path $bundlePath 'cli/RelaxPack.Cli.exe'
 $project = Join-Path $bundlePath 'example/project.json'
 
 if (Test-Path -LiteralPath $output) { throw 'Choose a fresh tools acceptance directory.' }
-foreach ($tool in 'cli', 'studio') {
+foreach ($tool in 'cli') {
     $hasRuntime = Test-Path -LiteralPath (Join-Path $bundlePath "$tool/coreclr.dll") -PathType Leaf
     if ($hasRuntime -ne $SelfContained.IsPresent) { throw "Unexpected runtime bundling for $tool." }
 }

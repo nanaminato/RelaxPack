@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Assembles RelaxPack CLI, Studio, bootstrapper and example into a Windows tools bundle.
+Assembles RelaxPack CLI, bootstrapper and example into a Windows tools bundle.
 .PARAMETER Engine
 Path to the previously published bootstrapper. Defaults to out/engine/RelaxPack.Bootstrapper.exe under RelaxPack.
 .PARAMETER Runtime
@@ -8,7 +8,7 @@ Windows architecture. Must match the bootstrapper. Defaults to win-x64.
 .PARAMETER OutputDirectory
 Fresh bundle directory. Defaults to out/tools-<runtime> under RelaxPack, with a -self-contained suffix when applicable.
 .PARAMETER SelfContained
-Includes the .NET runtime with CLI and Studio.
+Includes the .NET runtime with CLI.
 .EXAMPLE
 ./publish-tools.ps1 -Runtime win-x64 -Engine out/engine/RelaxPack.Bootstrapper.exe
 #>
@@ -51,7 +51,7 @@ try {
     $image.Dispose()
 }
 
-foreach ($tool in 'Cli', 'Studio') {
+foreach ($tool in 'Cli') {
     $project = Join-Path $PSScriptRoot "src/RelaxPack.$tool/RelaxPack.$tool.csproj"
     $destination = Join-Path $output $tool.ToLowerInvariant()
     Write-Host "== Publish RelaxPack $tool ($Runtime, self-contained=$containment) to $destination =="
