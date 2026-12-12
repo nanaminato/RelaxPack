@@ -223,3 +223,7 @@ dotnet $cli compile examples/windows-service/project.json out/engine/RelaxPack.B
 ## 独立仓库
 
 复制源码时保留本地构建配置和示例，省略生成的 `bin`、`obj` 和 `out`。本地 Directory.Build 文件隔离上级目录中的构建策略。应用的构建和打包配方放在各自的仓库。Windows 工作流使用 Git 跟踪文件的导出，在原生 x64 和 ARM64 运行器上验证安装及服务，并发布对应工具包。[架构与状态](docs/zh-CN/ARCHITECTURE.md) · [RelaxDesk 打包目录](https://github.com/nanaminato/RelaxDesk/tree/main/packaging/relaxpack)
+
+## 许可证
+
+RelaxPack 采用 [0BSD（零条款 BSD 许可证）](LICENSE)。第三方组件保留各自的许可证。
