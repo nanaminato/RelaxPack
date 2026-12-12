@@ -206,12 +206,22 @@ internal static unsafe partial class TextDialog
             conflict ? theme.CautionSoft : theme.InfoFill,
             conflict ? theme.Caution : theme.Border, dpi, radiusPx: 5);
 
-        var badge = new WizardRect(126, 191, 140, 205);
-        Map(window, ref badge);
+        var badgeBox = new WizardRect(126, 191, 140, 205);
+        Map(window, ref badgeBox);
+        int badgeSize = Math.Min(badgeBox.Right - badgeBox.Left, badgeBox.Bottom - badgeBox.Top);
+        int bx = (badgeBox.Left + badgeBox.Right - badgeSize) / 2;
+        int by = (badgeBox.Top + badgeBox.Bottom - badgeSize) / 2;
+        var badge = new WizardRect(bx, by, bx + badgeSize, by + badgeSize);
         uint badgeColor = conflict ? theme.Caution : theme.Accent;
         CircleMapped(context, badge, badgeColor, badgeColor);
-        DrawMappedText(window, context, conflict ? "!" : "i", 126, 191, 140, 205,
-            state.SmallFont, theme.OnAccent, 0x00000025);
+        var badgeRect = new Rect(badge.Left, badge.Top, badge.Right, badge.Bottom);
+        nint prevBadgeFont = state.SmallFont == 0 ? 0 : SelectObject(context, state.SmallFont);
+        SetBkMode(context, 1);
+        SetTextColor(context, theme.OnAccent);
+        fixed (char* glyph = conflict ? "!" : "i")
+            DrawText(context, glyph, 1, ref badgeRect, 0x00000825);
+        if (prevBadgeFont != 0)
+            SelectObject(context, prevBadgeFont);
     }
 
     private static void DrawOptionsPage(nint window, nint context, WizardState state, int dpi)
@@ -256,23 +266,31 @@ internal static unsafe partial class TextDialog
 
         uint fill = failed ? theme.CautionSoft : state.Preview ? theme.InfoFill : theme.SuccessSoft;
         uint ink = failed ? theme.Caution : state.Preview ? theme.Accent : theme.Success;
-        var circle = new WizardRect(114, 68, 148, 102);
-        Map(window, ref circle);
+        var circleBox = new WizardRect(114, 68, 148, 102);
+        Map(window, ref circleBox);
+        int cSize = Math.Min(circleBox.Right - circleBox.Left, circleBox.Bottom - circleBox.Top);
+        int cx = (circleBox.Left + circleBox.Right - cSize) / 2;
+        int cy = (circleBox.Top + circleBox.Bottom - cSize) / 2;
+        var circle = new WizardRect(cx, cy, cx + cSize, cy + cSize);
         CircleMapped(context, circle, fill, fill);
 
         if (failed || state.Preview)
         {
-            DrawMappedText(window, context, failed ? "!" : "i", 114, 68, 148, 102,
-                state.HeadingFont, ink, 0x00000025);
+            var glyphRect = new Rect(circle.Left, circle.Top, circle.Right, circle.Bottom);
+            nint prevFont = state.HeadingFont == 0 ? 0 : SelectObject(context, state.HeadingFont);
+            SetBkMode(context, 1);
+            SetTextColor(context, ink);
+            fixed (char* glyph = failed ? "!" : "i")
+                DrawText(context, glyph, 1, ref glyphRect, 0x00000825);
+            if (prevFont != 0)
+                SelectObject(context, prevFont);
         }
         else
         {
-            var first = new WizardRect(123, 86, 129, 92);
-            var second = new WizardRect(129, 92, 139, 80);
-            Map(window, ref first);
-            Map(window, ref second);
             DrawCheck(context, ink, 2 * dpi / 96f,
-                    new(first.Left, first.Top), new(second.Left, second.Top), new(second.Right, second.Bottom));
+                new(cx + cSize * 28 / 100, cy + cSize * 52 / 100),
+                new(cx + cSize * 44 / 100, cy + cSize * 68 / 100),
+                new(cx + cSize * 73 / 100, cy + cSize * 34 / 100));
         }
     }
 

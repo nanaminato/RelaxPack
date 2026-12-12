@@ -548,6 +548,8 @@ internal static unsafe partial class TextDialog
         ToggleWizardControl(window, WizardBody, state.Page != 3);
         ToggleWizardControl(window, WizardFinishTitle, state.Page == 3);
         ToggleWizardControl(window, WizardFinishBody, state.Page == 3);
+        if (state.Page == 3)
+            ShowScrollBar(GetDlgItem(window, WizardFinishBody), 1, state.Upgrade?.Failure is not null);
         SetWizardText(window, WizardHint, state.Page == 1
             ? catalog[state.LocationConflict ? "directoryMissingReceipt" : "wizardUserScopeHint"] : "");
         if (state.Page == 1)
@@ -760,6 +762,10 @@ internal static unsafe partial class TextDialog
 
     [LibraryImport("user32.dll")]
     private static partial int ShowWindow(nint window, int command);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool ShowScrollBar(nint window, int bar, [MarshalAs(UnmanagedType.Bool)] bool show);
 
     [LibraryImport("user32.dll")]
     private static partial int EnableWindow(nint window, [MarshalAs(UnmanagedType.Bool)] bool enabled);
