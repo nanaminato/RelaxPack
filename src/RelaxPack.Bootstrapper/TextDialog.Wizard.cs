@@ -151,8 +151,8 @@ internal static unsafe partial class TextDialog
         Item(control | noPrefix, 0, 114, 66, 308, 24, WizardTitle, text, "");
         Item(control | noPrefix, 0, 114, 94, 308, 30, WizardBody, text, "");
         Item(control | noPrefix | 0x200, 0, 148, 183, 264, 30, WizardHint, text, "");
-        Item(control | noPrefix | 0x200, 0, 128, 182, 88, 16, WizardLanguageLabel, text, "");
-        Item(control | tab | dropDownList, 0, 220, 181, 186, 120, WizardLanguage, combo, "");
+        Item(control | noPrefix | 0x200, 0, 128, 177, 280, 15, WizardLanguageLabel, text, "");
+        Item(control | tab | dropDownList, 0, 128, 194, 280, 120, WizardLanguage, combo, "");
         Item(control | noPrefix, 0, 114, 154, 308, 16, WizardDetail, text, "");
         Item(control | noPrefix, 0, 160, 68, 262, 24, WizardFinishTitle, text, "");
         Item(control | tab | WrappedMessage, 0, 160, 96, 262, 52, WizardFinishBody, edit, "");
@@ -205,6 +205,7 @@ internal static unsafe partial class TextDialog
             InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardLanguage), state.Theme.IsDark);
             InstallerTheme.ApplyControlTheme(GetDlgItem(window, WizardFinishBody), state.Theme.IsDark);
 
+            StyleLanguageSelector(GetDlgItem(window, WizardLanguage), state.Theme.IsDark);
             RefreshWizardDpi(window, state);
             SetWizardText(window, WizardPath, state.Directory);
             SendDlgItemMessage(window, WizardPath, 0x00C5, 32767, 0);
@@ -223,7 +224,7 @@ internal static unsafe partial class TextDialog
                 (WizardTitle, Anchor.Width), (WizardBody, Anchor.Width),
                 (WizardHint, Anchor.Width), (WizardDetail, Anchor.Width),
                 (WizardFinishTitle, Anchor.Width), (WizardPath, Anchor.Width),
-                (WizardBrowse, Anchor.Right), (WizardLanguage, Anchor.Width | Anchor.Dropdown),
+                (WizardBrowse, Anchor.Right), (WizardLanguageLabel, Anchor.Width), (WizardLanguage, Anchor.Width | Anchor.Dropdown),
                 (WizardLaunch, Anchor.Width), (WizardFooter, Anchor.Bottom),
                 (SkipId, Anchor.Right | Anchor.Bottom), (DeclineId, Anchor.Right | Anchor.Bottom)
             };
@@ -341,7 +342,7 @@ internal static unsafe partial class TextDialog
             {
                 SetBkMode(wParam, 2);
                 SetBkColor(wParam, data.Theme.Card);
-                SetTextColor(wParam, data.Theme.Secondary);
+                SetTextColor(wParam, data.Theme.Ink);
                 return data.CardBrush;
             }
             SetBkMode(wParam, 1);
@@ -614,9 +615,14 @@ internal static unsafe partial class TextDialog
         if (state.ProductFont != 0)
             SendDlgItemMessage(window, ProductNameId, 0x0030, state.ProductFont, 1);
         foreach (int id in new[] { WizardBody, WizardFinishBody, WizardHint, WizardDetail, WizardLaunch,
-                     WizardLanguageLabel, WizardLanguage })
+                     WizardLanguage })
             if (state.BodyFont != 0)
                 SendDlgItemMessage(window, id, 0x0030, state.BodyFont, 1);
+        if (state.RailActiveFont != 0)
+            SendDlgItemMessage(window, WizardLanguageLabel, 0x0030, state.RailActiveFont, 1);
+        // CB_SETITEMHEIGHT: selection field and popup rows, in device pixels.
+        SendDlgItemMessage(window, WizardLanguage, 0x0153, -1, (nint)(26 * dpi / 96));
+        SendDlgItemMessage(window, WizardLanguage, 0x0153, 0, (nint)(28 * dpi / 96));
         if (state.SmallFont != 0)
             SendDlgItemMessage(window, CaptionId, 0x0030, state.SmallFont, 1);
         if (state.SmallFont != 0)

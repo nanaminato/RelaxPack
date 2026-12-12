@@ -552,7 +552,7 @@ internal static unsafe partial class TextDialog
         public Rect PaintRectangle;
         public int Restore;
         public int Incremental;
-        public uint Reserved;
+        public fixed byte Reserved[32]; // PAINTSTRUCT.rgbReserved
     }
 
     [LibraryImport("user32.dll")]

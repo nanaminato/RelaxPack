@@ -156,7 +156,7 @@ internal static unsafe partial class TextDialog
     {
         var theme = state.Theme;
         bool isUpgrade = state.Upgrade is not null;
-        var card = new WizardRect(114, 130, 422, isUpgrade ? 194 : 208);
+        var card = new WizardRect(114, 130, 422, isUpgrade ? 194 : 222);
         Map(window, ref card);
         int extraWidth = state.Layout?.Extra(window).Width ?? 0;
         card.Right += extraWidth;
